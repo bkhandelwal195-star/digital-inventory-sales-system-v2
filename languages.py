@@ -1,69 +1,6 @@
-from typing import Dict, Tuple
+from typing import Dict
 
-LANG: Dict[str, Dict[str, str]] = {
-    "en": {
-        "title": "SmartShop Inventory & Sales Manager",
-        "subtitle": "Simple Billing, Live Stock, Expiry Alerts & Profit Analytics",
-        "tab_counter": "Owner Counter",
-        "tab_billing": "POS Billing Desk",
-        "tab_shelves": "Stockroom & Shelves",
-        "tab_promo": "AI Promo Studio",
-        "logout": "Logout",
-        "rev": "Total Revenue",
-        "prof": "True Net Profit",
-        "saved": "Saved Expiry Value",
-        "low": "Low Stock Alerts",
-        "backup_json": "Backup Shop JSON",
-        "restore_json": "Restore Backup (.json)",
-        "demo_cta": "Enter 1-Click Demo Shop",
-        "owner_login": "Workspace Login",
-        "user_id": "Unique User ID",
-        "password": "Password",
-        "open_shop": "Open Workspace",
-    },
-    "kn": {
-        "title": "ಸ್ಮಾರ್ಟ್‌ಶಾಪ್ ದಾಸ್ತಾನು ಮತ್ತು ಮಾರಾಟ ನಿರ್ವಾಹಕ",
-        "subtitle": "ಸುಲಭ ಬಿಲ್ಲಿಂಗ್, ಲೈವ್ ಸ್ಟಾಕ್ ಮತ್ತು ಲಾಭದ ವಿವರ",
-        "tab_counter": "ಮಾಲೀಕರ ಕೌಂಟರ್",
-        "tab_billing": "ಬಿಲ್ಲಿಂಗ್ ಡೆಸ್ಕ್",
-        "tab_shelves": "ದಾಸ್ತಾನು ಕೊಠಡಿ",
-        "tab_promo": "ಪ್ರೋಮೋ ಸ್ಟುಡಿಯೋ",
-        "logout": "ಲಾಗ್ ಔಟ್",
-        "rev": "ಒಟ್ಟು ಮಾರಾಟ",
-        "prof": "ನಿವ್ವಳ ಲಾಭ",
-        "saved": "ಉಳಿಸಿದ ಅವಧಿ ಮೌಲ್ಯ",
-        "low": "ಕಡಿಮೆ ಸ್ಟಾಕ್ ಎಚ್ಚರಿಕೆ",
-        "backup_json": "ಶಾಪ್ JSON ಬ್ಯಾಕಪ್",
-        "restore_json": "ಬ್ಯಾಕಪ್ ಮರುಸ್ಥಾಪಿಸಿ (.json)",
-        "demo_cta": "1-ಕ್ಲಿಕ್ ಡೆಮೊ ಶಾಪ್ ತೆರೆಯಿರಿ",
-        "owner_login": "ವರ್ಕ್‌ಸ್ಪೇಸ್ ಲಾಗಿನ್",
-        "user_id": "ಬಳಕೆದಾರ ID",
-        "password": "ಪಾಸ್‌ವರ್ಡ್",
-        "open_shop": "ಶಾಪ್ ತೆರೆಯಿರಿ",
-    },
-    "hi": {
-        "title": "स्मार्टशॉप इन्वेंटरी और सेल्स मैनेजर",
-        "subtitle": "आसान बिलिंग, लाइव स्टॉक और मुनाफा रिपोर्ट",
-        "tab_counter": "ओनर काउंटर",
-        "tab_billing": "बिलिंग डेस्क",
-        "tab_shelves": "स्टॉक और शेल्फ",
-        "tab_promo": "प्रोमो स्टूडियो",
-        "logout": "लॉग आउट",
-        "rev": "कुल बिक्री",
-        "prof": "शुद्ध मुनाफा",
-        "saved": "बचाया गया एक्सपायरी स्टॉक",
-        "low": "कम स्टॉक अलर्ट",
-        "backup_json": "शॉप JSON बैकअप",
-        "restore_json": "बैकअप रीस्टोर करें (.json)",
-        "demo_cta": "1-क्लिक डेमो शॉप खोलें",
-        "owner_login": "वर्कस्पेस लॉगिन",
-        "user_id": "यूज़र ID",
-        "password": "पासवर्ड",
-        "open_shop": "शॉप खोलें",
-    },
-}
-
-SUPPORTED_LANGUAGES: Tuple[str, ...] = tuple(LANG.keys())
+SUPPORTED_LANGUAGES = ("en", "kn", "hi")
 
 LANGUAGE_LABELS: Dict[str, str] = {
     "en": "English",
@@ -71,24 +8,67 @@ LANGUAGE_LABELS: Dict[str, str] = {
     "hi": "हिन्दी (Hindi)",
 }
 
-_ALIASES: Dict[str, str] = {
-    "app_title": "title",
-    "app_subtitle": "subtitle",
-    "pos_billing": "tab_billing",
-    "stockroom": "tab_shelves",
-    "expiry_guard": "tab_promo",
-    "profit_analytics": "tab_counter",
+_TEXT: Dict[str, Dict[str, str]] = {
+    "en": {
+        "title": "SmartShop Inventory & Sales Manager",
+        "subtitle": "Simple Billing, Live Stock, Expiry Alerts & Profit Analytics",
+        "demo_cta": "Enter 1-Click Demo Shop",
+        "owner_login": "Workspace Login",
+        "user_id": "Shop / User ID",
+        "password": "Password / PIN",
+        "backup_json": "Backup Shop JSON",
+        "restore_json": "Restore Backup (.json)",
+        "logout": "Logout",
+        "tab_counter": "Owner Counter",
+        "tab_billing": "POS Billing Desk",
+        "tab_shelves": "Stockroom & Shelves",
+        "tab_promo": "AI Promo Studio",
+        "rev": "Total Revenue",
+        "prof": "Gross Profit",
+        "saved": "Expiry Guard Value",
+        "low": "Low Stock Alerts",
+    },
+    "kn": {
+        "title": "ಸ್ಮಾರ್ಟ್‌ಶಾಪ್ ದಾಸ್ತಾನು ಮತ್ತು ಮಾರಾಟ ನಿರ್ವಹಣೆ",
+        "subtitle": "ಸುಲಭ ಬಿಲ್ಲಿಂಗ್, ಲೈವ್ ಸ್ಟಾಕ್, ಅವಧಿ ಎಚ್ಚರಿಕೆ ಮತ್ತು ಲಾಭ ವಿಶ್ಲೇಷಣೆ",
+        "demo_cta": "1-ಕ್ಲಿಕ್ ಡೆಮೊ ಅಂಗಡಿ ಪ್ರವೇಶಿಸಿ",
+        "owner_login": "ಅಂಗಡಿ ಲಾಗಿನ್",
+        "user_id": "ಶಾಪ್ / ಬಳಕೆದಾರ ID",
+        "password": "ಪಾಸ್‌ವರ್ಡ್ / PIN",
+        "backup_json": "ಶಾಪ್ JSON ಬ್ಯಾಕಪ್",
+        "restore_json": "ಬ್ಯಾಕಪ್ ಮರುಸ್ಥಾಪಿಸಿ (.json)",
+        "logout": "ಲಾಗ್ ಔಟ್",
+        "tab_counter": "ಕೌಂಟರ್ ಸಾರಾಂಶ",
+        "tab_billing": "POS ಬಿಲ್ಲಿಂಗ್",
+        "tab_shelves": "ದಾಸ್ತಾನು ಕೊಠಡಿ",
+        "tab_promo": "ಪ್ರೊಮೊ ಸ್ಟುಡಿಯೋ",
+        "rev": "ಒಟ್ಟು ಆದಾಯ",
+        "prof": "ಒಟ್ಟು ಲಾಭ",
+        "saved": "ಅವಧಿ ರಕ್ಷಣಾ ಮೌಲ್ಯ",
+        "low": "ಕಡಿಮೆ ಸ್ಟಾಕ್",
+    },
+    "hi": {
+        "title": "स्मार्टशॉप इन्वेंटरी और सेल्स मैनेजर",
+        "subtitle": "आसान बिलिंग, लाइव स्टॉक, एक्सपायरी अलर्ट और प्रॉफिट एनालिटिक्स",
+        "demo_cta": "1-क्लिक डेमो शॉप खोलें",
+        "owner_login": "वर्कस्पेस लॉगिन",
+        "user_id": "शॉप / यूज़र ID",
+        "password": "पासवर्ड / PIN",
+        "backup_json": "शॉप JSON बैकअप",
+        "restore_json": "बैकअप रीस्टोर करें (.json)",
+        "logout": "लॉगआउट",
+        "tab_counter": "काउंटर सारांश",
+        "tab_billing": "POS बिलिंग",
+        "tab_shelves": "स्टॉकरूम",
+        "tab_promo": "प्रोमो स्टूडियो",
+        "rev": "कुल बिक्री",
+        "prof": "कुल मुनाफा",
+        "saved": "एक्सपायरी सुरक्षा मूल्य",
+        "low": "कम स्टॉक अलर्ट",
+    },
 }
 
 
 def get_text(lang: str, key: str) -> str:
-    code = lang if lang in LANG else "en"
-    resolved = _ALIASES.get(key, key)
-    value = LANG[code].get(resolved)
-    if value:
-        return value
-    return LANG["en"].get(resolved, key)
-
-
-def t(key: str, lang: str = "en") -> str:
-    return get_text(lang, key)
+    pack = _TEXT.get(lang) or _TEXT["en"]
+    return pack.get(key) or _TEXT["en"].get(key, key)
