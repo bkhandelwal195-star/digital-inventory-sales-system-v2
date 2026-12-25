@@ -1,7 +1,7 @@
 import csv
 import io
 import json
-from datetime import datetime, date
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import streamlit as st
@@ -139,7 +139,9 @@ def _validate_and_restore_backup(
     if not isinstance(shop_obj.get("products"), list) or not isinstance(shop_obj.get("bills"), list):
         return False, "Backup missing valid 'products' or 'bills' lists.", None
 
-    src_shop_id = normalize_shop_id(str(parsed.get("shop_id") or shop_obj.get("shop_id") or target_shop_id))
+    src_shop_id = normalize_shop_id(
+        str(parsed.get("shop_id") or shop_obj.get("shop_id") or target_shop_id)
+    )
     if src_shop_id and src_shop_id != target_shop_id:
         return False, f"Backup belongs to '{src_shop_id}', not active shop '{target_shop_id}'.", None
 
@@ -187,105 +189,185 @@ def _init_session() -> None:
     st.session_state.setdefault("restore_nonce", 0)
 
 
+def _render_demo_badge() -> None:
+    badge_fn = getattr(st, "badge", None)
+    if callable(badge_fn):
+        badge_fn("DEMO")
+    else:
+        st.caption("[DEMO]")
+
+
+def _render_period_selector() -> str:
+    options = ["Today", "Last 7 Days", "All Time"]
+    seg_fn = getattr(st, "segmented_control", None)
+    if callable(seg_fn):
+        val = seg_fn("Window", options, default="All Time")
+        return val if val in options else "All Time"
+    return st.radio("Window", options, index=2, horizontal=True)
+
+
 def _render_login(lang: str) -> None:
-    st.title(get_text(lang, "title"))
+    data = ensure_demo_shop(load_all_data())
+    demo_rec = _get_shop_record(data, "demo_shop")
+
+    with st.container(border=True):
+        st.subheader("Data Safety")
+        if demo_rec is not None:
+            backup_str = _build_backup_bundle("demo_shop", demo_rec, lang)
+            st.download_button(
+                get_text(lang, "backup_json"),
+                data=backup_str.encode("utf-8"),
+                file_name="demo_shop_backup.json",
+                mime="application/json",
+            )
+        uploaded = st.file_uploader(
+            get_text(lang, "restore_json"),
+            type=["json"],
+            key=f"login_restore_{st.session_state.restore_nonce}",
+        )
+        if uploaded is not None:
+            valid, msg, restored_rec = _validate_and_restore_backup(uploaded.getvalue(), "demo_shop")
+            if not valid or restored_rec is None:
+                st.error(msg)
+            elif st.button("Apply Verified Restore to demo_shop"):
+                with shop_lock("demo_shop"):
+                    cur_data = ensure_demo_shop(load_all_data())
+                    cur_shop = _get_shop_record(cur_data, "demo_shop")
+                    if cur_shop is not None:
+                        st.session_state.pre_restore_snapshot = json.loads(json.dumps(cur_shop))
+                    cur_data["shops"]["demo_shop"] = restored_rec
+                    cur_data["users"]["demo_shop"] = restored_rec
+                    ok, save_msg = save_all_data(cur_data)
+                if ok:
+                    st.session_state.restore_nonce += 1
+                    st.success("Backup restored into demo_shop.")
+                    st.rerun()
+                else:
+                    st.error(save_msg)
+
+    st.title(f"🏪 {get_text(lang, 'title')}")
     st.caption(get_text(lang, "subtitle"))
 
-    st.info("DEMO mode uses sample records. Streamlit Cloud storage is ephemeral—download JSON backups before closing.")
+    lang_choice = st.selectbox(
+        "Language / ಭಾಷೆ / भाषा",
+        options=list(SUPPORTED_LANGUAGES),
+        index=list(SUPPORTED_LANGUAGES).index(lang) if lang in SUPPORTED_LANGUAGES else 0,
+        format_func=lambda code: LANGUAGE_LABELS.get(code, code),
+        key="login_lang_select",
+    )
+    if lang_choice != lang:
+        st.session_state.lang = lang_choice
+        st.rerun()
 
-    col_demo, col_info = st.columns([2, 3])
-    with col_demo:
-        if st.button(get_text(lang, "demo_cta"), type="primary", use_container_width=True):
-            with shop_lock("demo_shop"):
-                data = ensure_demo_shop(load_all_data())
-                ok, msg = save_all_data(data)
-            if not ok:
-                st.error(msg)
-                return
-            st.session_state.auth_shop_id = "demo_shop"
-            st.session_state.auth_role = "user"
-            st.session_state.auth_worker_id = "worker_1"
+    st.write(
+        "Enter your shop workspace — isolated multi-shop accounts, visual catalog, "
+        "POS billing, and safe promos."
+    )
+
+    f1, f2, f3, f4 = st.columns(4)
+    f1.markdown("**1. Visual Catalog**\n\nPhoto + Brand + Price lookup.")
+    f2.markdown("**2. Multi-Item POS**\n\nCart, Cash/UPI split, expiry guard.")
+    f3.markdown("**3. Expiry Guard**\n\nFlags ≤30 days & expired stock.")
+    f4.markdown("**4. Promo Studio**\n\nProfit-safe ads & copyable text.")
+
+    st.info(
+        "DEMO mode uses sample records. Streamlit Cloud storage is ephemeral — "
+        "download JSON backups before closing."
+    )
+
+    if st.button(
+        f"🚀 {get_text(lang, 'demo_cta')} (Chandralekha General Store)",
+        type="primary",
+        use_container_width=True,
+    ):
+        with shop_lock("demo_shop"):
+            fresh_data = ensure_demo_shop(load_all_data())
+            ok, msg = save_all_data(fresh_data)
+        if not ok:
+            st.error(msg)
+            return
+        st.session_state.auth_shop_id = "demo_shop"
+        st.session_state.auth_role = "user"
+        st.session_state.auth_worker_id = "worker_1"
+        st.session_state.cart = []
+        st.session_state.last_bill = None
+        st.rerun()
+
+    st.caption("Demo Owner: demo_shop / owner123 · Demo Worker: demo_shop / worker_1 / demo123")
+
+    st.subheader(f"🔐 {get_text(lang, 'owner_login')}")
+    with st.form("login_form"):
+        shop_id_in = st.text_input(get_text(lang, "user_id"), value="demo_shop")
+        role_choice = st.selectbox("Sign in as", ["Shop Owner", "Scoped Worker"])
+        worker_id_in = st.text_input("Worker ID (for Worker sign-in)", value="worker_1")
+        secret_in = st.text_input(get_text(lang, "password"), type="password")
+        submitted = st.form_submit_button("Open My Private Shop", type="primary")
+    if submitted:
+        role_key = "owner" if role_choice == "Shop Owner" else "user"
+        ok, msg, sid, wid = authenticate_shop_session(
+            data, shop_id_in, role_key, secret_in, worker_id_in
+        )
+        if not ok or not sid:
+            st.error(msg)
+        else:
+            st.session_state.auth_shop_id = sid
+            st.session_state.auth_role = role_key
+            st.session_state.auth_worker_id = wid
             st.session_state.cart = []
             st.session_state.last_bill = None
             st.rerun()
-    with col_info:
-        st.caption("Demo Owner: demo_shop / owner123 · Demo Worker: demo_shop / worker_1 / demo123")
 
-    st.divider()
-    tab_login, tab_register = st.tabs([get_text(lang, "owner_login"), "Create Private Shop Account"])
-
-    with tab_login:
-        with st.form("login_form"):
-            shop_id_in = st.text_input(get_text(lang, "user_id"), value="demo_shop")
-            role_choice = st.selectbox("Sign in as", ["Shop Owner", "Scoped Worker"])
-            worker_id_in = st.text_input("Worker ID (for Worker sign-in)", value="worker_1")
-            secret_in = st.text_input(get_text(lang, "password"), type="password")
-            submitted = st.form_submit_button(get_text(lang, "open_shop"), type="primary")
-        if submitted:
-            data = ensure_demo_shop(load_all_data())
-            role_key = "owner" if role_choice == "Shop Owner" else "user"
-            ok, msg, sid, wid = authenticate_shop_session(data, shop_id_in, role_key, secret_in, worker_id_in)
-            if not ok or not sid:
-                st.error(msg)
-            else:
-                st.session_state.auth_shop_id = sid
-                st.session_state.auth_role = role_key
-                st.session_state.auth_worker_id = wid
-                st.session_state.cart = []
-                st.session_state.last_bill = None
-                st.rerun()
-
-    with tab_register:
-        with st.form("register_form"):
-            shop_name = st.text_input("Shop Name", value="Vijayanagara Kirani Store")
-            contact = st.text_input("Phone or Gmail", value="9876543210")
-            new_shop_id = normalize_shop_id(st.text_input("Choose Unique User ID", value="vijay_store"))
-            owner_pw = st.text_input("Owner Password (4+ chars)", type="password")
-            worker_pw = st.text_input("Worker PIN / Password (optional)", type="password")
-            reg_submit = st.form_submit_button("Register Private Workspace")
-        if reg_submit:
-            if not new_shop_id or len(owner_pw) < 4:
-                st.warning("Provide a valid Shop ID and an Owner password of at least 4 characters.")
-            else:
-                with shop_lock(new_shop_id):
-                    data = ensure_demo_shop(load_all_data())
-                    if new_shop_id in data["shops"] or new_shop_id in data["users"]:
-                        st.error("That Shop ID already exists.")
+    st.subheader("📝 Create Private Shop Account")
+    with st.form("register_form"):
+        shop_name = st.text_input("Shop Name", value="Vijayanagara Kirani Store")
+        contact = st.text_input("Phone or Gmail", value="9876543210")
+        new_shop_id = normalize_shop_id(st.text_input("Choose Unique User ID", value="vijay_store"))
+        owner_pw = st.text_input("Owner Password (4+ chars)", type="password")
+        worker_pw = st.text_input("Worker PIN / Password (optional)", type="password")
+        reg_submit = st.form_submit_button("Register Private Workspace")
+    if reg_submit:
+        if not new_shop_id or len(owner_pw) < 4:
+            st.warning("Provide a valid Shop ID and an Owner password of at least 4 characters.")
+        else:
+            with shop_lock(new_shop_id):
+                cur_data = ensure_demo_shop(load_all_data())
+                if new_shop_id in cur_data["shops"] or new_shop_id in cur_data["users"]:
+                    st.error("That Shop ID already exists.")
+                else:
+                    pin_secret = worker_pw if worker_pw else owner_pw
+                    rec = {
+                        "shop_id": new_shop_id,
+                        "shop_name": shop_name.strip() or new_shop_id,
+                        "contact": contact.strip(),
+                        "owner_password": hash_secret(owner_pw),
+                        "user_password": hash_secret(pin_secret),
+                        "password": hash_secret(pin_secret),
+                        "workers": {
+                            "worker_1": {
+                                "label": "Counter Staff 1",
+                                "pin_hash": hash_secret(pin_secret),
+                                "active": True,
+                            }
+                        },
+                        "products": [],
+                        "bills": [],
+                        "holds": [],
+                        "returns": [],
+                        "promos": [],
+                        "is_demo": False,
+                    }
+                    cur_data["shops"][new_shop_id] = rec
+                    cur_data["users"][new_shop_id] = rec
+                    ok, msg = save_all_data(cur_data)
+                    if not ok:
+                        st.error(msg)
                     else:
-                        pin_secret = worker_pw if worker_pw else owner_pw
-                        rec = {
-                            "shop_id": new_shop_id,
-                            "shop_name": shop_name.strip() or new_shop_id,
-                            "contact": contact.strip(),
-                            "owner_password": hash_secret(owner_pw),
-                            "user_password": hash_secret(pin_secret),
-                            "password": hash_secret(pin_secret),
-                            "workers": {
-                                "worker_1": {
-                                    "label": "Counter Staff 1",
-                                    "pin_hash": hash_secret(pin_secret),
-                                    "active": True,
-                                }
-                            },
-                            "products": [],
-                            "bills": [],
-                            "holds": [],
-                            "returns": [],
-                            "promos": [],
-                            "is_demo": False,
-                        }
-                        data["shops"][new_shop_id] = rec
-                        data["users"][new_shop_id] = rec
-                        ok, msg = save_all_data(data)
-                        if not ok:
-                            st.error(msg)
-                        else:
-                            st.session_state.auth_shop_id = new_shop_id
-                            st.session_state.auth_role = "owner"
-                            st.session_state.auth_worker_id = None
-                            st.session_state.cart = []
-                            st.session_state.last_bill = None
-                            st.rerun()
+                        st.session_state.auth_shop_id = new_shop_id
+                        st.session_state.auth_role = "owner"
+                        st.session_state.auth_worker_id = None
+                        st.session_state.cart = []
+                        st.session_state.last_bill = None
+                        st.rerun()
 
 
 def main() -> None:
@@ -314,7 +396,7 @@ def main() -> None:
             shop_rec = _get_shop_record(data, shop_id)
 
             if shop_id == "demo_shop":
-                st.badge("DEMO")
+                _render_demo_badge()
                 if st.button("Reset Demo State", use_container_width=True):
                     with shop_lock("demo_shop"):
                         fresh = reset_demo_shop_data(load_all_data())
@@ -343,7 +425,9 @@ def main() -> None:
                     key=f"restore_uploader_{st.session_state.restore_nonce}",
                 )
                 if uploaded is not None:
-                    valid, msg, restored_rec = _validate_and_restore_backup(uploaded.getvalue(), shop_id)
+                    valid, msg, restored_rec = _validate_and_restore_backup(
+                        uploaded.getvalue(), shop_id
+                    )
                     if not valid or restored_rec is None:
                         st.error(msg)
                     elif st.button("Apply Verified Restore", use_container_width=True):
@@ -351,7 +435,9 @@ def main() -> None:
                             cur_data = ensure_demo_shop(load_all_data())
                             cur_shop = _get_shop_record(cur_data, shop_id)
                             if cur_shop is not None:
-                                st.session_state.pre_restore_snapshot = json.loads(json.dumps(cur_shop))
+                                st.session_state.pre_restore_snapshot = json.loads(
+                                    json.dumps(cur_shop)
+                                )
                             cur_data["shops"][shop_id] = restored_rec
                             cur_data["users"][shop_id] = restored_rec
                             ok, save_msg = save_all_data(cur_data)
@@ -421,7 +507,7 @@ def main() -> None:
 
     # Tab 1: Owner / Worker Counter
     with tab1:
-        period = st.segmented_control("Window", ["Today", "Last 7 Days", "All Time"], default="All Time")
+        period = _render_period_selector()
         today_str = date.today().isoformat()
         filtered_bills = []
         for b in bills:
@@ -440,7 +526,9 @@ def main() -> None:
 
         total_rev = sum(_safe_float(b.get("total")) for b in filtered_bills)
         total_prof = sum(_safe_float(b.get("profit")) for b in filtered_bills)
-        low_items = [p for p in products if _safe_int(p.get("stock")) <= _safe_int(p.get("min_limit"), 5)]
+        low_items = [
+            p for p in products if _safe_int(p.get("stock")) <= _safe_int(p.get("min_limit"), 5)
+        ]
 
         expiring_soon = []
         expired_items = []
@@ -480,7 +568,8 @@ def main() -> None:
         view_mode = st.radio("Display", ["List", "Cards"], horizontal=True)
         query = st.text_input("Search SKU / brand / name", key="counter_search").strip().lower()
         matching = [
-            p for p in products
+            p
+            for p in products
             if not query
             or query in str(p.get("id", "")).lower()
             or query in str(p.get("brand", "")).lower()
@@ -511,7 +600,10 @@ def main() -> None:
                         if img_bytes:
                             st.image(img_bytes, use_container_width=True)
                         st.write(f"**{p.get('name')}** ({p.get('id')})")
-                        st.caption(f"{p.get('brand')} · Stock: {_safe_int(p.get('stock'))} · {format_currency(_safe_float(p.get('sell_price')))}")
+                        st.caption(
+                            f"{p.get('brand')} · Stock: {_safe_int(p.get('stock'))} · "
+                            f"{format_currency(_safe_float(p.get('sell_price')))}"
+                        )
 
     # Tab 2: POS Billing Desk
     with tab2:
@@ -521,7 +613,10 @@ def main() -> None:
             if not products:
                 st.info("No products in stockroom yet.")
             else:
-                sku_map = {f"{p.get('id')} — {p.get('name')} (Stock: {_safe_int(p.get('stock'))})": p for p in products}
+                sku_map = {
+                    f"{p.get('id')} — {p.get('name')} (Stock: {_safe_int(p.get('stock'))})": p
+                    for p in products
+                }
                 chosen_label = st.selectbox("Product", list(sku_map.keys()))
                 chosen = sku_map[chosen_label]
                 avail = max(0, _safe_int(chosen.get("stock")))
@@ -563,7 +658,9 @@ def main() -> None:
                 cust_name = st.text_input("Customer Name", value="Walk-in")
                 cust_phone = st.text_input("Phone (optional)")
                 pay_mode = st.selectbox("Payment Mode", ["Cash", "UPI", "Split"])
-                cash_given = st.number_input("Cash Received", min_value=0.0, value=float(subtotal), step=10.0)
+                cash_given = st.number_input(
+                    "Cash Received", min_value=0.0, value=float(subtotal), step=10.0
+                )
                 if pay_mode == "Cash" and cash_given < subtotal:
                     st.warning("Cash received is less than bill total.")
 
@@ -589,7 +686,9 @@ def main() -> None:
                                     p_rec = prod_by_id[c_item["id"]]
                                     p_rec["stock"] = _safe_int(p_rec.get("stock")) - c_item["qty"]
                                     p_rec["sold_qty"] = _safe_int(p_rec.get("sold_qty")) + c_item["qty"]
-                                    bill_profit += (c_item["sell_price"] - _safe_float(p_rec.get("buy_price"))) * c_item["qty"]
+                                    bill_profit += (
+                                        c_item["sell_price"] - _safe_float(p_rec.get("buy_price"))
+                                    ) * c_item["qty"]
                                 bill_id = f"B{len(cur_shop['bills']) + 1001}"
                                 bill_obj = {
                                     "bill_id": bill_id,
@@ -654,9 +753,14 @@ def main() -> None:
 
         st.divider()
         st.subheader("Bills & Returns History")
-        hist_q = st.text_input("Search bill ID / customer / phone / date", key="bill_search").strip().lower()
+        hist_q = (
+            st.text_input("Search bill ID / customer / phone / date", key="bill_search")
+            .strip()
+            .lower()
+        )
         shown_bills = [
-            b for b in reversed(bills)
+            b
+            for b in reversed(bills)
             if not hist_q
             or hist_q in str(b.get("bill_id", "")).lower()
             or hist_q in str(b.get("customer", "")).lower()
@@ -665,7 +769,10 @@ def main() -> None:
         ]
         for b in shown_bills[:15]:
             bid = b.get("bill_id")
-            with st.expander(f"{bid} · {b.get('customer')} · {format_currency(_safe_float(b.get('total')))} · {b.get('status', 'PAID')}"):
+            with st.expander(
+                f"{bid} · {b.get('customer')} · {format_currency(_safe_float(b.get('total')))} · "
+                f"{b.get('status', 'PAID')}"
+            ):
                 st.write(f"Time: {b.get('timestamp')} | Mode: {b.get('payment_mode', 'Cash')}")
                 if is_owner:
                     st.caption(f"Bill Profit: {format_currency(_safe_float(b.get('profit')))}")
@@ -674,13 +781,17 @@ def main() -> None:
                         cur_data = ensure_demo_shop(load_all_data())
                         cur_shop = _get_shop_record(cur_data, shop_id)
                         if cur_shop is not None:
-                            target_b = next((x for x in cur_shop["bills"] if x.get("bill_id") == bid), None)
+                            target_b = next(
+                                (x for x in cur_shop["bills"] if x.get("bill_id") == bid), None
+                            )
                             if target_b and target_b.get("status") != "VOID":
                                 prod_map = {p.get("id"): p for p in cur_shop["products"]}
                                 for it in target_b.get("items", []):
                                     p_rec = prod_map.get(it.get("id"))
                                     if p_rec:
-                                        p_rec["stock"] = _safe_int(p_rec.get("stock")) + _safe_int(it.get("qty"))
+                                        p_rec["stock"] = _safe_int(p_rec.get("stock")) + _safe_int(
+                                            it.get("qty")
+                                        )
                                 target_b["status"] = "VOID"
                                 cur_shop["returns"].append({
                                     "return_id": f"R{len(cur_shop['returns']) + 1}",
@@ -700,7 +811,10 @@ def main() -> None:
             for h in holds:
                 hid = h.get("hold_id")
                 c_h1, c_h2 = st.columns([4, 1])
-                c_h1.write(f"{hid} · {h.get('customer')} · {format_currency(_safe_float(h.get('total')))} · {h.get('status')}")
+                c_h1.write(
+                    f"{hid} · {h.get('customer')} · {format_currency(_safe_float(h.get('total')))} · "
+                    f"{h.get('status')}"
+                )
                 if h.get("status") == "HELD" and c_h2.button("Load Cart", key=f"load_{hid}"):
                     st.session_state.cart = list(h.get("items", []))
                     st.rerun()
@@ -712,7 +826,9 @@ def main() -> None:
             fc1, fc2, fc3 = st.columns(3)
             brand = fc1.text_input("Brand", value="Fortune")
             name = fc2.text_input("Product Name")
-            category = fc3.selectbox("Category", ["Grocery", "Home Care", "Snacks", "Beverages", "Personal Care"])
+            category = fc3.selectbox(
+                "Category", ["Grocery", "Home Care", "Snacks", "Beverages", "Personal Care"]
+            )
 
             fc4, fc5, fc6 = st.columns(3)
             sell_price = fc4.number_input("Sell Price", min_value=0.5, value=50.0, step=1.0)
@@ -721,10 +837,16 @@ def main() -> None:
 
             fc7, fc8 = st.columns(2)
             expiry = fc7.text_input("Expiry (YYYY-MM-DD)", value="2027-06-30")
-            buy_price_in = fc8.number_input("Buy Price (Owner)", min_value=0.0, value=35.0, step=1.0) if is_owner else 0.0
+            buy_price_in = (
+                fc8.number_input("Buy Price (Owner)", min_value=0.0, value=35.0, step=1.0)
+                if is_owner
+                else 0.0
+            )
             needs_review = False if is_owner else st.checkbox("Flag needs_cost_review for Owner")
 
-            uploaded_photo = st.file_uploader("Attach / Replace Photo (JPG/PNG/JFIF)", type=["jpg", "jpeg", "png", "jfif"])
+            uploaded_photo = st.file_uploader(
+                "Attach / Replace Photo (JPG/PNG/JFIF)", type=["jpg", "jpeg", "png", "jfif"]
+            )
             save_sku = st.form_submit_button("Save to Stockroom", type="primary")
 
         if save_sku:
@@ -738,7 +860,11 @@ def main() -> None:
                         st.error("Shop record missing.")
                     else:
                         existing = next(
-                            (p for p in cur_shop["products"] if str(p.get("name", "")).strip().lower() == name.strip().lower()),
+                            (
+                                p
+                                for p in cur_shop["products"]
+                                if str(p.get("name", "")).strip().lower() == name.strip().lower()
+                            ),
                             None,
                         )
                         if existing is None:
@@ -800,7 +926,9 @@ def main() -> None:
                     cur_data = ensure_demo_shop(load_all_data())
                     cur_shop = _get_shop_record(cur_data, shop_id)
                     if cur_shop is not None:
-                        cur_shop["products"] = [p for p in cur_shop["products"] if p.get("id") != target_id]
+                        cur_shop["products"] = [
+                            p for p in cur_shop["products"] if p.get("id") != target_id
+                        ]
                         ok, msg = save_all_data(cur_data)
                         if ok:
                             st.success(f"Deleted {target_id}.")
@@ -817,14 +945,21 @@ def main() -> None:
             pmap = {f"{p.get('id')} — {p.get('name')}": p for p in products}
             selected_prod = pmap[st.selectbox("Featured Item", list(pmap.keys()))]
 
-        promo_line = st.text_input("Custom Line / Seasonal Hook", value="Fresh stock at your neighborhood counter.")
+        promo_line = st.text_input(
+            "Custom Line / Seasonal Hook", value="Fresh stock at your neighborhood counter."
+        )
         if mode == "Offer / Clearance" and selected_prod is not None:
             base_sell = _safe_float(selected_prod.get("sell_price"))
             floor_price = _safe_float(selected_prod.get("buy_price")) + 1.0 if is_owner else 1.0
-            offer_price = st.number_input("Offer Price", min_value=1.0, value=max(floor_price, base_sell))
+            offer_price = st.number_input(
+                "Offer Price", min_value=1.0, value=max(floor_price, base_sell)
+            )
             if is_owner and offer_price < floor_price:
                 st.warning(f"Offer below profit floor ({format_currency(floor_price)}).")
-            copy_text = f"{shop_rec.get('shop_name')} — {selected_prod.get('name')} now at {format_currency(offer_price)}! {promo_line}"
+            copy_text = (
+                f"{shop_rec.get('shop_name')} — {selected_prod.get('name')} now at "
+                f"{format_currency(offer_price)}! {promo_line}"
+            )
         else:
             item_label = selected_prod.get("name") if selected_prod else "Daily Essentials"
             copy_text = f"{shop_rec.get('shop_name')} — Discover {item_label}. {promo_line}"
