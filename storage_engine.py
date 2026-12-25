@@ -1,149 +1,89 @@
+import contextlib
 import json
 import os
+import re
 import tempfile
 import threading
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import Any, Dict, Tuple
 
 try:
-    import fcntl  # type: ignore[attr-defined]
+    import fcntl  # type: ignore
 except ImportError:  # pragma: no cover
-    fcntl = None  # type: ignore[assignment]
+    fcntl = None
 
-DATA_DIR = Path(os.environ.get("SMARTSHOP_DATA_DIR", ".data"))
-RECORDS_FILE = DATA_DIR / "shop_records.json"
-ASSETS_DEMO_DIR = Path("assets/demo")
-MAX_IMAGE_BYTES = 350_000
+DATA_DIR = Path(".data")
+DATA_FILE = DATA_DIR / "shop_records.json"
+LOCK_DIR = DATA_DIR / "locks"
 
-_THREAD_LOCKS_GUARD = threading.Lock()
 _THREAD_LOCKS: Dict[str, threading.RLock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def normalize_shop_id(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", (raw or "").strip().lower())
+    return cleaned.strip("_")
 
 
 def _get_thread_lock(key: str) -> threading.RLock:
     with _THREAD_LOCKS_GUARD:
-        lock = _THREAD_LOCKS.get(key)
-        if lock is None:
-            lock = threading.RLock()
-            _THREAD_LOCKS[key] = lock
-        return lock
+        if key not in _THREAD_LOCKS:
+            _THREAD_LOCKS[key] = threading.RLock()
+        return _THREAD_LOCKS[key]
 
 
-def normalize_shop_id(shop_id: str) -> str:
-    if not isinstance(shop_id, str):
-        return ""
-    return "".join(
-        ch for ch in shop_id.strip().lower() if ch.isalnum() or ch in ("_", "-")
-    )
-
-
-def safe_demo_asset_path(rel_path: str) -> Optional[Path]:
-    if not isinstance(rel_path, str):
-        return None
-    cleaned = rel_path.strip()
-    if not cleaned:
-        return None
-    if cleaned.lower().startswith("demo_asset:"):
-        cleaned = cleaned.split(":", 1)[1].strip()
-    cleaned = cleaned.lstrip("/\\")
-    if not cleaned:
-        return None
-
-    try:
-        base = ASSETS_DEMO_DIR.resolve()
-        candidate = (base / cleaned).resolve()
-    except OSError:
-        return None
-
-    if candidate == base or base not in candidate.parents:
-        return None
-
-    try:
-        return candidate if candidate.is_file() else None
-    except OSError:
-        return None
-
-
-@contextmanager
-def shop_lock(shop_id: str) -> Iterator[None]:
-    safe_id = normalize_shop_id(shop_id) or "default_shop"
-    thread_lock = _get_thread_lock(safe_id)
-
-    with thread_lock:
-        lock_file = None
-        locked_fd = False
+@contextlib.contextmanager
+def shop_lock(shop_id: str):
+    key = normalize_shop_id(shop_id) or "global"
+    tlock = _get_thread_lock(key)
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    lock_path = LOCK_DIR / f"{key}.lock"
+    with tlock:
+        fh = open(lock_path, "a+", encoding="utf-8")
         try:
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            lock_path = DATA_DIR / f".lock_{safe_id}"
-            lock_file = open(lock_path, "a+", encoding="utf-8")
             if fcntl is not None:
-                try:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                    locked_fd = True
-                except OSError:
-                    locked_fd = False
-            yield
-        except OSError:
-            # Keep the app running even if the filesystem restricts lock files.
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             yield
         finally:
-            if lock_file is not None:
-                if locked_fd and fcntl is not None:
-                    try:
-                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-                    except OSError:
-                        pass
+            if fcntl is not None:
                 try:
-                    lock_file.close()
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
                 except OSError:
                     pass
-
-
-def default_records() -> Dict[str, Any]:
-    return {"schema_version": 2, "shops": {}}
+            fh.close()
 
 
 def load_all_data() -> Dict[str, Any]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not DATA_FILE.exists():
+        return {"shops": {}}
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if not RECORDS_FILE.exists():
-            return default_records()
-        raw = RECORDS_FILE.read_text(encoding="utf-8")
-        data = json.loads(raw)
-        if not isinstance(data, dict) or not isinstance(data.get("shops"), dict):
-            return default_records()
-        if "schema_version" not in data:
-            data["schema_version"] = 2
-        return data
+        raw = DATA_FILE.read_text(encoding="utf-8")
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and isinstance(parsed.get("shops"), dict):
+            return parsed
     except Exception:
-        return default_records()
+        pass
+    return {"shops": {}}
 
 
 def save_all_data(data: Dict[str, Any]) -> Tuple[bool, str]:
-    tmp_name: Optional[str] = None
     try:
-        if not isinstance(data, dict):
-            return False, "save_failed:invalid_payload"
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(data, indent=2, ensure_ascii=False)
-        fd, tmp_name = tempfile.mkstemp(
-            prefix="records_", suffix=".tmp", dir=str(DATA_DIR)
-        )
-        with os.fdopen(fd, "w", encoding="utf-8") as tmp_file:
-            tmp_file.write(payload)
-            tmp_file.flush()
-            try:
-                os.fsync(tmp_file.fileno())
-            except OSError:
-                pass
-        os.replace(tmp_name, RECORDS_FILE)
-        tmp_name = None
-        return True, "saved"
-    except Exception as exc:
-        if tmp_name:
-            try:
-                if os.path.exists(tmp_name):
+        fd, tmp_name = tempfile.mkstemp(prefix="shops_", suffix=".json", dir=str(DATA_DIR))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, DATA_FILE)
+        finally:
+            if os.path.exists(tmp_name):
+                try:
                     os.remove(tmp_name)
-            except OSError:
-                pass
-        return False, f"save_failed:{exc}"
+                except OSError:
+                    pass
+        return True, "Saved"
+    except Exception as exc:
+        return False, f"Save failed: {exc}"
