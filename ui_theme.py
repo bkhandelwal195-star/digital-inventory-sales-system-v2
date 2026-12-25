@@ -8,7 +8,7 @@ except ImportError:  # pragma: no cover
     Image = None
     ImageDraw = None
 
-CATEGORY_COLORS = {
+CATEGORY_COLORS: Dict[str, Tuple[int, int, int]] = {
     "Grocery": (34, 139, 34),
     "Home Care": (30, 115, 190),
     "Snacks": (210, 120, 25),
@@ -39,14 +39,14 @@ def role_badge(role: str, worker_id: Optional[str] = None) -> str:
 
 def stock_status_label(stock: int, min_limit: int, days_left: Optional[int]) -> str:
     if days_left is not None and days_left < 0:
-        return f"EXPIRED ({abs(days_left)}d overdue)"
+        return f"🔴 EXPIRED ({abs(days_left)}d overdue)"
     if stock <= min_limit:
-        return "LOW STOCK — Refill Needed"
+        return "🟠 LOW STOCK — Refill Needed"
     if days_left is not None and days_left <= 30:
-        return f"Expiring in {days_left}d — Return Guard"
+        return f"🟡 Expiring in {days_left}d — Return Guard"
     if days_left is not None:
-        return f"Fresh ({days_left}d left)"
-    return "In Stock"
+        return f"🟢 Fresh ({days_left}d left)"
+    return "🟢 In Stock"
 
 
 def payment_split_summary(bills: List[Dict[str, Any]]) -> Tuple[float, float, float]:
