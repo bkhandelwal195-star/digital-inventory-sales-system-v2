@@ -23,6 +23,7 @@ from storage_engine import (
 )
 from ui_theme import (
     build_category_badge_bytes,
+    decode_valid_image_bytes,
     format_currency,
     format_unit_price,
     load_image_bytes_safe,
@@ -91,15 +92,19 @@ def _product_photo_bytes(prod: Dict[str, Any], allow_badge: bool = False) -> Opt
     img_b64 = prod.get("image_b64")
     if isinstance(img_b64, str) and img_b64:
         try:
-            return base64.b64decode(img_b64.encode("ascii"))
+            raw = base64.b64decode(img_b64.encode("ascii"), validate=True)
+            valid = decode_valid_image_bytes(raw)
+            if valid:
+                return valid
         except Exception:
             pass
     asset_ref = prod.get("demo_asset")
     if asset_ref:
         path = resolve_demo_asset_path(str(asset_ref))
         raw = load_image_bytes_safe(path)
-        if raw:
-            return raw
+        valid = decode_valid_image_bytes(raw)
+        if valid:
+            return valid
     if not allow_badge:
         return None
     return build_category_badge_bytes(
@@ -107,6 +112,20 @@ def _product_photo_bytes(prod: Dict[str, Any], allow_badge: bool = False) -> Opt
         str(prod.get("category", "General")),
         size=180,
     )
+
+
+def _prepare_upload_photo(uploaded_file: Any) -> Tuple[Optional[str], str, bool]:
+    if uploaded_file is None:
+        return None, "No photo selected.", True
+    raw = uploaded_file.getvalue()
+    normalized = decode_valid_image_bytes(raw)
+    if not normalized:
+        return (
+            None,
+            f"Photo '{getattr(uploaded_file, 'name', 'upload')}' could not be read as a valid image.",
+            False,
+        )
+    return base64.b64encode(normalized).decode("ascii"), "Photo verified.", True
 
 
 def _build_backup_bundle(shop_id: str, shop_rec: Dict[str, Any], lang: str) -> str:
@@ -194,6 +213,7 @@ def _init_session() -> None:
     st.session_state.setdefault("last_bill", None)
     st.session_state.setdefault("pre_restore_snapshot", None)
     st.session_state.setdefault("restore_nonce", 0)
+    st.session_state.setdefault("stock_status_banner", None)
 
 
 def _reset_workspace_session() -> None:
@@ -234,7 +254,7 @@ def _render_quick_help() -> None:
         st.markdown(
             "1. **Catalog:** Filter by Today / 7 Days / All Time; sign in as Owner to view buy price & profit.\n"
             "2. **POS:** Add multiple items to cart, enter Cash Paid (UPI/change auto-calculates), save HOLD, Cancel invalid holds, or refund bills.\n"
-            "3. **Stockroom:** Add/restock SKUs, flag cost reviews for Owner, and monitor low-stock reorder lists.\n"
+            "3. **Stockroom:** Add/restock SKUs, type custom categories, attach photos afterward, and see live add/update status.\n"
             "4. **Backup:** Download JSON before Streamlit Cloud sleeps so your shop data is safe."
         )
 
@@ -266,8 +286,123 @@ def _render_receipt_card(shop_name: str, contact: str, lb: Dict[str, Any]) -> No
 def _render_login(lang: str) -> None:
     data = ensure_demo_shop(load_all_data())
     demo_rec = _get_shop_record(data, "demo_shop")
-    with st.container(border=True):
-        st.subheader("💾 Data Safety")
+
+    top_l, top_r = st.columns([4, 1])
+    with top_l:
+        st.title(f"🏪 {get_text(lang, 'title')}")
+        st.caption(get_text(lang, "subtitle"))
+    with top_r:
+        lang_choice = st.selectbox(
+            "Language",
+            options=list(SUPPORTED_LANGUAGES),
+            index=list(SUPPORTED_LANGUAGES).index(lang) if lang in SUPPORTED_LANGUAGES else 0,
+            format_func=lambda code: LANGUAGE_LABELS.get(code, code),
+            key="login_lang_select",
+        )
+        if lang_choice != lang:
+            st.session_state["lang"] = lang_choice
+            _safe_rerun()
+
+    if st.button(
+        f"🚀 {get_text(lang, 'demo_cta')} (Chandralekha General Store)",
+        type="primary",
+        use_container_width=True,
+        key="enter_demo_btn",
+    ):
+        with shop_lock("demo_shop"):
+            fresh_data = ensure_demo_shop(load_all_data())
+            ok, msg = save_all_data(fresh_data)
+            if not ok:
+                st.error(msg)
+                return
+        st.session_state["auth_shop_id"] = "demo_shop"
+        st.session_state["auth_role"] = "user"
+        st.session_state["auth_worker_id"] = "worker_1"
+        st.session_state["cart"] = []
+        st.session_state["last_bill"] = None
+        _safe_rerun()
+
+    col_login, col_reg = st.columns(2)
+    with col_login:
+        with st.container(border=True):
+            st.subheader(f"🔐 {get_text(lang, 'owner_login')}")
+            st.caption("Demo Owner: demo_shop / owner123 · Worker: worker_1 / demo123")
+            with st.form("login_form"):
+                shop_id_in = st.text_input(get_text(lang, "user_id"), value="demo_shop")
+                role_choice = st.selectbox("Sign in as", ["Shop Owner", "Scoped Worker"])
+                worker_id_in = st.text_input("Worker ID (for Worker sign-in)", value="worker_1")
+                secret_in = st.text_input(get_text(lang, "password"), type="password")
+                submitted = st.form_submit_button("Open My Private Shop", type="primary", use_container_width=True)
+                if submitted:
+                    role_key = "owner" if role_choice == "Shop Owner" else "user"
+                    ok, msg, sid, wid = authenticate_shop_session(
+                        data, shop_id_in, role_key, secret_in, worker_id_in
+                    )
+                    if not ok or not sid:
+                        st.error(msg)
+                    else:
+                        st.session_state["auth_shop_id"] = sid
+                        st.session_state["auth_role"] = role_key
+                        st.session_state["auth_worker_id"] = wid
+                        st.session_state["cart"] = []
+                        st.session_state["last_bill"] = None
+                        _safe_rerun()
+
+    with col_reg:
+        with st.container(border=True):
+            st.subheader("📝 Create Private Shop Account")
+            with st.form("register_form"):
+                shop_name = st.text_input("Shop Name", value="Vijayanagara Kirani Store")
+                contact = st.text_input("Phone or Gmail", value="9876543210")
+                new_shop_id = normalize_shop_id(st.text_input("Choose Unique User ID", value="vijay_store"))
+                owner_pw = st.text_input("Owner Password (4+ chars)", type="password")
+                worker_pw = st.text_input("Worker PIN / Password (optional)", type="password")
+                reg_submit = st.form_submit_button("Register Private Workspace", use_container_width=True)
+                if reg_submit:
+                    if not new_shop_id or len(owner_pw) < 4:
+                        st.warning("Provide a valid Shop ID and an Owner password of at least 4 characters.")
+                    else:
+                        with shop_lock(new_shop_id):
+                            cur_data = ensure_demo_shop(load_all_data())
+                            if new_shop_id in cur_data["shops"] or new_shop_id in cur_data["users"]:
+                                st.error("That Shop ID already exists.")
+                            else:
+                                pin_secret = worker_pw if worker_pw else owner_pw
+                                rec = {
+                                    "shop_id": new_shop_id,
+                                    "shop_name": shop_name.strip() or new_shop_id,
+                                    "contact": contact.strip(),
+                                    "owner_password": hash_secret(owner_pw),
+                                    "user_password": hash_secret(pin_secret),
+                                    "password": hash_secret(pin_secret),
+                                    "workers": {
+                                        "worker_1": {
+                                            "label": "Counter Staff 1",
+                                            "pin_hash": hash_secret(pin_secret),
+                                            "active": True,
+                                        }
+                                    },
+                                    "products": [],
+                                    "bills": [],
+                                    "holds": [],
+                                    "returns": [],
+                                    "promos": [],
+                                    "is_demo": False,
+                                }
+                                cur_data["shops"][new_shop_id] = rec
+                                cur_data["users"][new_shop_id] = rec
+                                ok, msg = save_all_data(cur_data)
+                                if not ok:
+                                    st.error(msg)
+                                else:
+                                    st.session_state["auth_shop_id"] = new_shop_id
+                                    st.session_state["auth_role"] = "owner"
+                                    st.session_state["auth_worker_id"] = None
+                                    st.session_state["cart"] = []
+                                    st.session_state["last_bill"] = None
+                                    _safe_rerun()
+
+    with st.expander("💾 Backup / Restore JSON (Before Cloud Reboot)"):
         if demo_rec is not None:
             backup_str = _build_backup_bundle("demo_shop", demo_rec, lang)
             st.download_button(
@@ -301,129 +436,6 @@ def _render_login(lang: str) -> None:
                                 _safe_rerun()
                             else:
                                 st.error(save_msg)
-
-    st.title(f"🏪 {get_text(lang, 'title')}")
-    st.caption(get_text(lang, "subtitle"))
-    lang_choice = st.selectbox(
-        "Language / ಭಾಷೆ / भाषा",
-        options=list(SUPPORTED_LANGUAGES),
-        index=list(SUPPORTED_LANGUAGES).index(lang) if lang in SUPPORTED_LANGUAGES else 0,
-        format_func=lambda code: LANGUAGE_LABELS.get(code, code),
-        key="login_lang_select",
-    )
-    if lang_choice != lang:
-        st.session_state["lang"] = lang_choice
-        _safe_rerun()
-
-    st.write(
-        "Enter your shop workspace — isolated multi-shop accounts, visual catalog, "
-        "POS billing, and safe promos."
-    )
-    f1, f2, f3, f4 = st.columns(4)
-    f1.markdown("**1. Visual Catalog**\n\nClean text + Brand + Price lookup.")
-    f2.markdown("**2. Multi-Item POS**\n\nCart, Cash/UPI split, expiry guard.")
-    f3.markdown("**3. Expiry Guard**\n\nFlags <=30 days & expired stock.")
-    f4.markdown("**4. Promo Studio**\n\nProfit-safe ads & copyable text.")
-
-    st.info(
-        "DEMO mode uses sample records. Streamlit Cloud storage is ephemeral — "
-        "download JSON backups before closing."
-    )
-    if st.button(
-        f"🚀 {get_text(lang, 'demo_cta')} (Chandralekha General Store)",
-        type="primary",
-        use_container_width=True,
-        key="enter_demo_btn",
-    ):
-        with shop_lock("demo_shop"):
-            fresh_data = ensure_demo_shop(load_all_data())
-            ok, msg = save_all_data(fresh_data)
-            if not ok:
-                st.error(msg)
-                return
-        st.session_state["auth_shop_id"] = "demo_shop"
-        st.session_state["auth_role"] = "user"
-        st.session_state["auth_worker_id"] = "worker_1"
-        st.session_state["cart"] = []
-        st.session_state["last_bill"] = None
-        _safe_rerun()
-
-    st.caption("Demo Owner: demo_shop / owner123 · Demo Worker: demo_shop / worker_1 / demo123")
-    st.subheader(f"🔐 {get_text(lang, 'owner_login')}")
-    with st.form("login_form"):
-        shop_id_in = st.text_input(get_text(lang, "user_id"), value="demo_shop")
-        role_choice = st.selectbox("Sign in as", ["Shop Owner", "Scoped Worker"])
-        worker_id_in = st.text_input("Worker ID (for Worker sign-in)", value="worker_1")
-        secret_in = st.text_input(get_text(lang, "password"), type="password")
-        submitted = st.form_submit_button("Open My Private Shop", type="primary")
-        if submitted:
-            role_key = "owner" if role_choice == "Shop Owner" else "user"
-            ok, msg, sid, wid = authenticate_shop_session(
-                data, shop_id_in, role_key, secret_in, worker_id_in
-            )
-            if not ok or not sid:
-                st.error(msg)
-            else:
-                st.session_state["auth_shop_id"] = sid
-                st.session_state["auth_role"] = role_key
-                st.session_state["auth_worker_id"] = wid
-                st.session_state["cart"] = []
-                st.session_state["last_bill"] = None
-                _safe_rerun()
-
-    st.subheader("📝 Create Private Shop Account")
-    with st.form("register_form"):
-        shop_name = st.text_input("Shop Name", value="Vijayanagara Kirani Store")
-        contact = st.text_input("Phone or Gmail", value="9876543210")
-        new_shop_id = normalize_shop_id(st.text_input("Choose Unique User ID", value="vijay_store"))
-        owner_pw = st.text_input("Owner Password (4+ chars)", type="password")
-        worker_pw = st.text_input("Worker PIN / Password (optional)", type="password")
-        reg_submit = st.form_submit_button("Register Private Workspace")
-        if reg_submit:
-            if not new_shop_id or len(owner_pw) < 4:
-                st.warning("Provide a valid Shop ID and an Owner password of at least 4 characters.")
-            else:
-                with shop_lock(new_shop_id):
-                    cur_data = ensure_demo_shop(load_all_data())
-                    if new_shop_id in cur_data["shops"] or new_shop_id in cur_data["users"]:
-                        st.error("That Shop ID already exists.")
-                    else:
-                        pin_secret = worker_pw if worker_pw else owner_pw
-                        rec = {
-                            "shop_id": new_shop_id,
-                            "shop_name": shop_name.strip() or new_shop_id,
-                            "contact": contact.strip(),
-                            "owner_password": hash_secret(owner_pw),
-                            "user_password": hash_secret(pin_secret),
-                            "password": hash_secret(pin_secret),
-                            "workers": {
-                                "worker_1": {
-                                    "label": "Counter Staff 1",
-                                    "pin_hash": hash_secret(pin_secret),
-                                    "active": True,
-                                }
-                            },
-                            "products": [],
-                            "bills": [],
-                            "holds": [],
-                            "returns": [],
-                            "promos": [],
-                            "is_demo": False,
-                        }
-                        cur_data["shops"][new_shop_id] = rec
-                        cur_data["users"][new_shop_id] = rec
-                        ok, msg = save_all_data(cur_data)
-                        if not ok:
-                            st.error(msg)
-                        else:
-                            st.session_state["auth_shop_id"] = new_shop_id
-                            st.session_state["auth_role"] = "owner"
-                            st.session_state["auth_worker_id"] = None
-                            st.session_state["cart"] = []
-                            st.session_state["last_bill"] = None
-                            _safe_rerun()
-
-    _render_quick_help()
 
 
 def main() -> None:
@@ -460,7 +472,7 @@ def main() -> None:
                         if ok:
                             st.session_state["cart"] = []
                             st.session_state["last_bill"] = None
-                            st.success("Demo state reset.")
+                            st.session_state["stock_status_banner"] = ("info", "Demo state reset.")
                             _safe_rerun()
                         else:
                             st.error(msg)
@@ -578,6 +590,7 @@ def main() -> None:
         total_prof = sum(_safe_float(b.get("profit")) for b in filtered_bills)
         cash_sum, upi_sum, split_sum = payment_split_summary(filtered_bills)
 
+        out_of_stock = [p for p in products if _safe_int(p.get("stock")) <= 0]
         low_items = [
             p for p in products if _safe_int(p.get("stock")) <= _safe_int(p.get("min_limit"), 5)
         ]
@@ -608,6 +621,19 @@ def main() -> None:
         c3.metric(get_text(lang, "saved"), format_currency(saved_value))
         c3.caption(f"{len(expiring_soon) + len(expired_items)} expiry alerts")
         c4.metric(get_text(lang, "low"), f"{len(low_items)} Items")
+        c4.caption(f"Out of stock: {len(out_of_stock)}")
+
+        if out_of_stock or low_items:
+            with st.container(border=True):
+                if out_of_stock:
+                    names = ", ".join(f"{p.get('id')} {p.get('name')}" for p in out_of_stock)
+                    st.error(f"🔴 Out of Stock: {names}")
+                low_only = [p for p in low_items if _safe_int(p.get("stock")) > 0]
+                if low_only:
+                    names = ", ".join(
+                        f"{p.get('id')} {p.get('name')} ({_safe_int(p.get('stock'))})" for p in low_only
+                    )
+                    st.warning(f"🟠 Low Stock: {names}")
 
         st.subheader("⏳ Expiry Buckets")
         ec1, ec2 = st.columns(2)
@@ -652,6 +678,7 @@ def main() -> None:
                     "Stock": _safe_int(p.get("stock")),
                     "Sell": _safe_float(p.get("sell_price")),
                     "Expiry": p.get("expiry", ""),
+                    "Photo": "Yes" if p.get("image_b64") else "No",
                 }
                 if is_owner:
                     row["Buy"] = _safe_float(p.get("buy_price"))
@@ -936,24 +963,46 @@ def main() -> None:
                                     st.error(msg)
 
     with tab3:
+        stock_banner = st.session_state.get("stock_status_banner")
+        if isinstance(stock_banner, tuple) and len(stock_banner) == 2:
+            b_kind, b_text = stock_banner
+            if b_kind == "success":
+                st.success(f"✅ {b_text}")
+            elif b_kind == "error":
+                st.error(f"❌ {b_text}")
+            else:
+                st.info(b_text)
+
         with st.container(border=True):
             st.subheader("📥 Add / Restock SKU")
-            with st.form("stock_form"):
-                fc1, fc2, fc3 = st.columns(3)
-                brand = fc1.text_input("Brand", value="Fortune")
-                name = fc2.text_input("Product Name")
-                category = fc3.selectbox(
-                    "Category",
-                    ["Grocery", "Home Care", "Snacks", "Beverages", "Personal Care"],
+            cat_choice = st.selectbox(
+                "Category",
+                ["Grocery", "Home Care", "Snacks", "Beverages", "Personal Care", "Custom / Type Own..."],
+                key="stock_cat_choice",
+            )
+            custom_cat = ""
+            if cat_choice == "Custom / Type Own...":
+                custom_cat = st.text_input(
+                    "Type Your Category",
+                    placeholder="e.g., Stationery, Toys, Pooja Items",
+                    key="stock_custom_cat",
                 )
-                fc4, fc5, fc6 = st.columns(3)
-                sell_price = fc4.number_input("Sell Price", min_value=0.5, value=50.0, step=1.0)
-                stock_add = fc5.number_input("Stock Qty", min_value=0, value=10, step=1)
-                min_limit = fc6.number_input("Low-Stock Limit", min_value=0, value=5, step=1)
-                fc7, fc8 = st.columns(2)
-                expiry = fc7.text_input("Expiry (YYYY-MM-DD)", value="2027-06-30")
+            final_category = (
+                (custom_cat.strip() or "General") if cat_choice == "Custom / Type Own..." else cat_choice
+            )
+
+            with st.form("stock_form", clear_on_submit=False):
+                fc1, fc2 = st.columns(2)
+                brand = fc1.text_input("Brand", value="Fortune")
+                name = fc2.text_input("Product Name", placeholder="e.g., Biscuit Pack")
+                fc3, fc4, fc5 = st.columns(3)
+                sell_price = fc3.number_input("Sell Price", min_value=0.5, value=50.0, step=1.0)
+                stock_add = fc4.number_input("Stock Qty", min_value=0, value=10, step=1)
+                min_limit = fc5.number_input("Low-Stock Limit", min_value=0, value=5, step=1)
+                fc6, fc7 = st.columns(2)
+                expiry = fc6.text_input("Expiry (YYYY-MM-DD)", value="2027-06-30")
                 buy_price_in = (
-                    fc8.number_input("Buy Price (Owner)", min_value=0.0, value=35.0, step=1.0)
+                    fc7.number_input("Buy Price (Owner)", min_value=0.0, value=35.0, step=1.0)
                     if is_owner
                     else 0.0
                 )
@@ -964,63 +1013,145 @@ def main() -> None:
                 )
                 save_sku = st.form_submit_button("Save to Stockroom", type="primary")
                 if save_sku:
-                    if not name.strip():
-                        st.warning("Product Name is required.")
+                    clean_name = name.strip()
+                    if not clean_name:
+                        err_txt = "Product NOT added: Product Name is required."
+                        st.session_state["stock_status_banner"] = ("error", err_txt)
+                        st.warning(err_txt)
                     else:
-                        photo_b64: Optional[str] = None
-                        if uploaded_photo is not None:
-                            photo_b64 = base64.b64encode(uploaded_photo.getvalue()).decode("ascii")
+                        photo_b64, photo_msg, photo_ok = _prepare_upload_photo(uploaded_photo)
+                        if not photo_ok:
+                            err_txt = f"Product NOT saved: {photo_msg}"
+                            st.session_state["stock_status_banner"] = ("error", err_txt)
+                            st.error(err_txt)
+                        else:
+                            with shop_lock(shop_id):
+                                cur_data = ensure_demo_shop(load_all_data())
+                                cur_shop = _get_shop_record(cur_data, shop_id)
+                                if cur_shop is None:
+                                    st.error("Shop record missing.")
+                                else:
+                                    existing = next(
+                                        (
+                                            p
+                                            for p in cur_shop["products"]
+                                            if str(p.get("name", "")).strip().lower() == clean_name.lower()
+                                        ),
+                                        None,
+                                    )
+                                    if existing is None:
+                                        new_id = _next_product_id(cur_shop["products"])
+                                        rec = {
+                                            "id": new_id,
+                                            "brand": brand.strip() or "General",
+                                            "name": clean_name,
+                                            "category": final_category,
+                                            "buy_price": round(buy_price_in, 2) if is_owner else 0.0,
+                                            "sell_price": round(sell_price, 2),
+                                            "stock": int(stock_add),
+                                            "min_limit": int(min_limit),
+                                            "unit": "unit",
+                                            "expiry": expiry.strip(),
+                                            "sold_qty": 0,
+                                            "needs_cost_review": bool(needs_review),
+                                        }
+                                        if photo_b64:
+                                            rec["image_b64"] = photo_b64
+                                        cur_shop["products"].append(rec)
+                                        status_msg = (
+                                            f"ADDED {new_id} ({clean_name}) · Category: {final_category} · "
+                                            f"Stock: {int(stock_add)} · Photo: {'Attached' if photo_b64 else 'None'}"
+                                        )
+                                    else:
+                                        existing["stock"] = _safe_int(existing.get("stock")) + int(stock_add)
+                                        existing["sell_price"] = round(sell_price, 2)
+                                        existing["category"] = final_category
+                                        existing["min_limit"] = int(min_limit)
+                                        if expiry.strip():
+                                            existing["expiry"] = expiry.strip()
+                                        if is_owner:
+                                            existing["buy_price"] = round(buy_price_in, 2)
+                                            existing["needs_cost_review"] = False
+                                        elif needs_review:
+                                            existing["needs_cost_review"] = True
+                                        if photo_b64:
+                                            existing["image_b64"] = photo_b64
+                                        status_msg = (
+                                            f"UPDATED {existing.get('id')} ({existing.get('name')}) · "
+                                            f"Category: {final_category} · Stock: {existing['stock']} · "
+                                            f"Photo: {'Updated' if photo_b64 else 'Kept'}"
+                                        )
+                                    ok, msg = save_all_data(cur_data)
+                                    if ok:
+                                        st.session_state["stock_status_banner"] = ("success", status_msg)
+                                        _safe_rerun()
+                                    else:
+                                        err_txt = f"Product NOT saved: {msg}"
+                                        st.session_state["stock_status_banner"] = ("error", err_txt)
+                                        st.error(err_txt)
+
+        if products:
+            with st.container(border=True):
+                st.subheader("🖼️ Attach / Replace Photo on Existing SKU")
+                prod_map = {
+                    f"{p.get('id')} — {p.get('name')} ({'Photo attached' if p.get('image_b64') else 'No photo'})": p.get("id")
+                    for p in products
+                }
+                target_label = st.selectbox("Choose Existing Product", list(prod_map.keys()), key="after_photo_sku")
+                target_id = prod_map[target_label]
+                current_prod = next((p for p in products if p.get("id") == target_id), None)
+                if current_prod:
+                    cur_img = _product_photo_bytes(current_prod, allow_badge=False)
+                    if cur_img:
+                        st.image(cur_img, caption=f"Current photo for {current_prod.get('name')}", width=160)
+                    else:
+                        st.caption("No uploaded photo on this SKU yet.")
+                after_upload = st.file_uploader(
+                    "Upload Photo for Selected Product (JPG/PNG/JFIF)",
+                    type=["jpg", "jpeg", "png", "jfif"],
+                    key="after_photo_uploader",
+                )
+                c_save, c_clear = st.columns(2)
+                if c_save.button("Save Photo to Product", type="primary", key="after_photo_save"):
+                    photo_b64, photo_msg, photo_ok = _prepare_upload_photo(after_upload)
+                    if after_upload is None:
+                        st.warning("Choose a JPG, PNG, or JFIF file first.")
+                    elif not photo_ok or not photo_b64:
+                        st.error(photo_msg)
+                    else:
                         with shop_lock(shop_id):
                             cur_data = ensure_demo_shop(load_all_data())
                             cur_shop = _get_shop_record(cur_data, shop_id)
-                            if cur_shop is None:
-                                st.error("Shop record missing.")
-                            else:
-                                existing = next(
-                                    (
-                                        p
-                                        for p in cur_shop["products"]
-                                        if str(p.get("name", "")).strip().lower() == name.strip().lower()
-                                    ),
-                                    None,
-                                )
-                                if existing is None:
-                                    rec = {
-                                        "id": _next_product_id(cur_shop["products"]),
-                                        "brand": brand.strip() or "General",
-                                        "name": name.strip(),
-                                        "category": category,
-                                        "buy_price": round(buy_price_in, 2) if is_owner else 0.0,
-                                        "sell_price": round(sell_price, 2),
-                                        "stock": int(stock_add),
-                                        "min_limit": int(min_limit),
-                                        "unit": "unit",
-                                        "expiry": expiry.strip(),
-                                        "sold_qty": 0,
-                                        "needs_cost_review": bool(needs_review),
-                                    }
-                                    if photo_b64:
-                                        rec["image_b64"] = photo_b64
-                                    cur_shop["products"].append(rec)
-                                else:
-                                    existing["stock"] = _safe_int(existing.get("stock")) + int(stock_add)
-                                    existing["sell_price"] = round(sell_price, 2)
-                                    existing["min_limit"] = int(min_limit)
-                                    if expiry.strip():
-                                        existing["expiry"] = expiry.strip()
-                                    if is_owner:
-                                        existing["buy_price"] = round(buy_price_in, 2)
-                                        existing["needs_cost_review"] = False
-                                    elif needs_review:
-                                        existing["needs_cost_review"] = True
-                                    if photo_b64:
-                                        existing["image_b64"] = photo_b64
+                            if cur_shop is not None:
+                                rec = next((p for p in cur_shop["products"] if p.get("id") == target_id), None)
+                                if rec is not None:
+                                    rec["image_b64"] = photo_b64
+                                    ok, msg = save_all_data(cur_data)
+                                    if ok:
+                                        st.session_state["stock_status_banner"] = (
+                                            "success",
+                                            f"Photo saved for {rec.get('id')} ({rec.get('name')}).",
+                                        )
+                                        _safe_rerun()
+                                    else:
+                                        st.error(f"Photo save failed: {msg}")
+                if c_clear.button("Remove Photo", key="after_photo_clear"):
+                    with shop_lock(shop_id):
+                        cur_data = ensure_demo_shop(load_all_data())
+                        cur_shop = _get_shop_record(cur_data, shop_id)
+                        if cur_shop is not None:
+                            rec = next((p for p in cur_shop["products"] if p.get("id") == target_id), None)
+                            if rec is not None:
+                                rec.pop("image_b64", None)
                                 ok, msg = save_all_data(cur_data)
                                 if ok:
-                                    st.success("Saved to stockroom.")
+                                    st.session_state["stock_status_banner"] = (
+                                        "info",
+                                        f"Photo removed from {rec.get('id')} ({rec.get('name')}).",
+                                    )
                                     _safe_rerun()
                                 else:
-                                    st.error(msg)
+                                    st.error(f"Remove failed: {msg}")
 
         st.subheader("📉 Low-Stock Reorder List")
         low_rows = [
@@ -1030,6 +1161,7 @@ def main() -> None:
                 "Stock": _safe_int(p.get("stock")),
                 "Min": _safe_int(p.get("min_limit"), 5),
                 "Flagged": bool(p.get("needs_cost_review")),
+                "Photo": "Yes" if p.get("image_b64") else "No",
             }
             for p in products
             if _safe_int(p.get("stock")) <= _safe_int(p.get("min_limit"), 5)
