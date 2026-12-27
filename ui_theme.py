@@ -1,7 +1,7 @@
 import io
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 
 def format_currency(amount: float) -> str:
@@ -97,3 +97,83 @@ def build_category_badge_bytes(name: str, category: str, size: int = 180) -> byt
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
+
+
+
+def build_promo_poster_bytes(
+    shop_name: str,
+    product_name: str,
+    price_text: str,
+    promo_line: str,
+    product_photo: Optional[bytes] = None,
+    shop_contact: str = "",
+    width: int = 1080,
+    height: int = 1350,
+) -> bytes:
+    """Create a downloadable promotional poster using Pillow only."""
+    canvas = Image.new("RGB", (width, height), (246, 248, 252))
+    draw = ImageDraw.Draw(canvas)
+
+    def font(size: int, bold: bool = False):
+        candidates = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
+        ]
+        for candidate in candidates:
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except OSError:
+                continue
+        return ImageFont.load_default()
+
+    navy = (20, 39, 74)
+    blue = (37, 99, 235)
+    draw.rectangle((0, 0, width, 250), fill=navy)
+    draw.rounded_rectangle((55, 48, width - 55, 198), radius=28, fill=blue)
+    draw.text((90, 78), (shop_name or "YOUR SHOP")[:34], font=font(52, True), fill="white")
+    draw.text((92, 150), "QUALITY PRODUCTS • GREAT VALUE", font=font(25), fill=(230, 239, 255))
+
+    photo_box = (90, 300, width - 90, 870)
+    draw.rounded_rectangle(photo_box, radius=34, fill=(255, 255, 255), outline=(220, 226, 236), width=4)
+    if product_photo:
+        try:
+            with Image.open(io.BytesIO(product_photo)) as source:
+                photo = ImageOps.contain(source.convert("RGB"), (photo_box[2] - photo_box[0] - 50, photo_box[3] - photo_box[1] - 50))
+            px = (width - photo.width) // 2
+            py = photo_box[1] + ((photo_box[3] - photo_box[1]) - photo.height) // 2
+            canvas.paste(photo, (px, py))
+        except Exception:
+            draw.text((width // 2, 550), "PRODUCT", anchor="mm", font=font(58, True), fill=blue)
+    else:
+        draw.text((width // 2, 550), "FEATURED PRODUCT", anchor="mm", font=font(48, True), fill=blue)
+
+    # Wrap long product names so the generated poster remains readable.
+    name = product_name or "Daily Essentials"
+    words, lines, line = name.split(), [], ""
+    for word in words:
+        trial = f"{line} {word}".strip()
+        if draw.textbbox((0, 0), trial, font=font(54, True))[2] > width - 140 and line:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    if line:
+        lines.append(line)
+    y = 920
+    for item in lines[:2]:
+        draw.text((width // 2, y), item, anchor="mm", font=font(54, True), fill=navy)
+        y += 68
+
+    if price_text:
+        draw.rounded_rectangle((250, y + 12, width - 250, y + 112), radius=30, fill=(220, 38, 38))
+        draw.text((width // 2, y + 62), price_text[:28], anchor="mm", font=font(48, True), fill="white")
+        y += 140
+    if promo_line:
+        draw.text((width // 2, y + 25), promo_line[:90], anchor="mm", font=font(30, True), fill=(65, 75, 94))
+
+    draw.rectangle((0, height - 125, width, height), fill=navy)
+    footer = (shop_contact or "VISIT US TODAY").strip()[:70]
+    draw.text((width // 2, height - 62), footer, anchor="mm", font=font(27, True), fill="white")
+    output = io.BytesIO()
+    canvas.save(output, format="PNG", optimize=True)
+    return output.getvalue()

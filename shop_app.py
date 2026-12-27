@@ -23,6 +23,7 @@ from storage_engine import (
 )
 from ui_theme import (
     build_category_badge_bytes,
+    build_promo_poster_bytes,
     decode_valid_image_bytes,
     format_currency,
     format_unit_price,
@@ -1192,7 +1193,8 @@ def main() -> None:
 
     with tab4:
         with st.container(border=True):
-            st.subheader("📣 Promo Poster & Copy")
+            st.subheader("📣 Promo Poster Studio")
+            st.caption("Create a real PNG poster from the selected product photo. No external AI service is required.")
             mode = st.selectbox("Promo Mode", ["Brand Curiosity (No Price)", "Offer / Clearance"], key="promo_mode")
             selected_prod = None
             if products:
@@ -1203,29 +1205,39 @@ def main() -> None:
                 value="Fresh stock at your neighborhood counter.",
                 key="promo_line",
             )
+            offer_price = None
             if mode == "Offer / Clearance" and selected_prod is not None:
                 base_sell = _safe_float(selected_prod.get("sell_price"))
                 floor_price = _safe_float(selected_prod.get("buy_price")) + 1.0 if is_owner else 1.0
                 offer_price = st.number_input(
-                    "Offer Price",
-                    min_value=1.0,
-                    value=max(floor_price, base_sell),
-                    key="promo_offer_price",
+                    "Offer Price", min_value=1.0, value=max(floor_price, base_sell), key="promo_offer_price"
                 )
                 if is_owner and offer_price < floor_price:
                     st.warning(f"Offer below profit floor ({format_currency(floor_price)}).")
-                copy_text = (
-                    f"{shop_rec.get('shop_name')} — {selected_prod.get('name')} now at "
-                    f"{format_currency(offer_price)}! {promo_line}"
-                )
+            item_label = selected_prod.get("name") if selected_prod else "Daily Essentials"
+            if offer_price is not None:
+                price_text = f"SPECIAL PRICE  {format_currency(float(offer_price))}"
+                copy_text = f"{shop_rec.get('shop_name')} — {item_label} now at {format_currency(float(offer_price))}! {promo_line}"
             else:
-                item_label = selected_prod.get("name") if selected_prod else "Daily Essentials"
+                price_text = ""
                 copy_text = f"{shop_rec.get('shop_name')} — Discover {item_label}. {promo_line}"
             st.text_area("Copyable Promo Text", value=copy_text, height=90, key="promo_copy_text")
-            if selected_prod is not None:
-                badge_bytes = _product_photo_bytes(selected_prod, allow_badge=True)
-                if badge_bytes:
-                    st.image(badge_bytes, caption="Poster Preview Badge", width=240)
+
+            photo_bytes = _product_photo_bytes(selected_prod, allow_badge=False) if selected_prod else None
+            poster_bytes = build_promo_poster_bytes(
+                shop_name=str(shop_rec.get("shop_name") or "Your Shop"),
+                product_name=str(item_label),
+                price_text=price_text,
+                promo_line=str(promo_line),
+                product_photo=photo_bytes,
+                shop_contact=str(shop_rec.get("contact") or ""),
+            )
+            st.image(poster_bytes, caption="Generated promotional poster", use_container_width=True)
+            safe_shop_name = "".join(ch if ch.isalnum() else "_" for ch in str(shop_rec.get("shop_name") or "shop"))
+            st.download_button(
+                "⬇️ Download Poster (PNG)", data=poster_bytes,
+                file_name=f"{safe_shop_name}_promo.png", mime="image/png", key="promo_download_png"
+            )
             if st.button("Save Promo Note", key="promo_save_btn"):
                 with shop_lock(shop_id):
                     cur_data = ensure_demo_shop(load_all_data())
@@ -1248,13 +1260,9 @@ def main() -> None:
         st.subheader("📊 Bills Export")
         csv_data = _bills_csv(bills, is_owner=is_owner)
         st.download_button(
-            "Download Bills CSV",
-            data=csv_data.encode("utf-8"),
-            file_name=f"{shop_id}_bills.csv",
-            mime="text/csv",
-            key="promo_download_csv",
+            "Download Bills CSV", data=csv_data.encode("utf-8"),
+            file_name=f"{shop_id}_bills.csv", mime="text/csv", key="promo_download_csv",
         )
-
 
 if __name__ == "__main__":
     main()
