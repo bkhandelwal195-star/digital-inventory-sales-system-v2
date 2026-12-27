@@ -79,21 +79,27 @@ def load_image_bytes_safe(path: Optional[str]) -> Optional[bytes]:
 
 
 def build_category_badge_bytes(name: str, category: str, size: int = 180) -> bytes:
+    """Create a clear, labelled illustration when a real product photo is missing."""
     palette: List[Tuple[int, int, int]] = [
-        (37, 99, 235),
-        (16, 185, 129),
-        (217, 119, 6),
-        (124, 58, 237),
-        (220, 38, 38),
+        (37, 99, 235), (16, 125, 94), (190, 103, 15),
+        (104, 73, 190), (190, 48, 55),
     ]
     idx = sum(ord(ch) for ch in (category or "General")) % len(palette)
     bg = palette[idx]
     img = Image.new("RGB", (size, size), bg)
     draw = ImageDraw.Draw(img)
+    try:
+        f_big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", max(28, int(size * .34)))
+        f_small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", max(11, int(size * .085)))
+    except OSError:
+        f_big = ImageFont.load_default()
+        f_small = ImageFont.load_default()
     initials = "".join(part[0].upper() for part in (name or "SKU").split()[:2]) or "SKU"
-    draw.rectangle([14, 14, size - 14, size - 14], outline=(255, 255, 255), width=3)
-    draw.text((size // 2 - 22, size // 2 - 18), initials, fill=(255, 255, 255))
-    draw.text((18, size - 36), (category or "General")[:18], fill=(240, 240, 240))
+    draw.rounded_rectangle([8, 8, size - 8, size - 8], radius=max(12, size // 12), outline=(255, 255, 255), width=max(2, size // 55))
+    draw.text((size // 2, int(size * .43)), initials, anchor="mm", font=f_big, fill=(255, 255, 255))
+    cat = (category or "General").upper()[:18]
+    draw.rounded_rectangle((12, size - max(34, int(size * .22)), size - 12, size - 12), radius=8, fill=(12, 25, 58))
+    draw.text((size // 2, size - max(23, int(size * .115))), cat, anchor="mm", font=f_small, fill=(255, 255, 255))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
@@ -109,9 +115,17 @@ def build_promo_poster_bytes(
     shop_contact: str = "",
     width: int = 1080,
     height: int = 1350,
+    theme: str = "Royal Blue",
+    image_is_illustration: bool = False,
 ) -> bytes:
-    """Create a downloadable promotional poster using Pillow only."""
-    canvas = Image.new("RGB", (width, height), (246, 248, 252))
+    """Create a polished, social-media-ready shop advertisement using Pillow."""
+    palettes = {
+        "Royal Blue": ((12, 25, 58), (37, 99, 235), (255, 194, 61), (239, 246, 255)),
+        "Fresh Green": ((8, 55, 43), (16, 145, 92), (255, 220, 92), (239, 255, 246)),
+        "Festive Orange": ((92, 31, 13), (235, 91, 27), (255, 218, 104), (255, 247, 235)),
+    }
+    navy, accent, highlight, paper = palettes.get(theme, palettes["Royal Blue"])
+    canvas = Image.new("RGB", (width, height), paper)
     draw = ImageDraw.Draw(canvas)
 
     def font(size: int, bold: bool = False):
@@ -126,54 +140,68 @@ def build_promo_poster_bytes(
                 continue
         return ImageFont.load_default()
 
-    navy = (20, 39, 74)
-    blue = (37, 99, 235)
-    draw.rectangle((0, 0, width, 250), fill=navy)
-    draw.rounded_rectangle((55, 48, width - 55, 198), radius=28, fill=blue)
-    draw.text((90, 78), (shop_name or "YOUR SHOP")[:34], font=font(52, True), fill="white")
-    draw.text((92, 150), "QUALITY PRODUCTS • GREAT VALUE", font=font(25), fill=(230, 239, 255))
+    def fit_text(text: str, max_width: int, size: int, bold: bool = True):
+        f = font(size, bold)
+        while size > 20 and draw.textbbox((0, 0), text, font=f)[2] > max_width:
+            size -= 2
+            f = font(size, bold)
+        return f
 
-    photo_box = (90, 300, width - 90, 870)
-    draw.rounded_rectangle(photo_box, radius=34, fill=(255, 255, 255), outline=(220, 226, 236), width=4)
+    # Deep colour header with a bright accent band and decorative circles.
+    draw.rectangle((0, 0, width, 390), fill=navy)
+    draw.ellipse((width - 330, -190, width + 130, 270), fill=accent)
+    draw.ellipse((-170, 245, 180, 595), fill=accent)
+    draw.rounded_rectangle((62, 58, width - 62, 245), radius=42, fill=accent)
+    shop = (shop_name or "YOUR SHOP").strip().upper()[:36]
+    initials = "".join(x[0] for x in shop.split()[:2]) or "S"
+    draw.ellipse((92, 91, 220, 219), fill=navy, outline=highlight, width=5)
+    draw.text((156, 155), initials, anchor="mm", font=font(58, True), fill=highlight)
+    draw.text((250, 102), shop, font=fit_text(shop, width - 365, 58), fill="white")
+    draw.text((254, 177), "YOUR DAILY SHOPPING, MADE BETTER", font=font(23, True), fill=(239, 245, 255))
+
+    # Headline area.
+    draw.rounded_rectangle((95, 300, width - 95, 385), radius=28, fill=highlight)
+    draw.text((width // 2, 343), "SPECIAL DEALS • LIMITED TIME", anchor="mm", font=font(34, True), fill=navy)
+
+    # Product stage with soft shadow, framed photo and small ribbon.
+    shadow = (92, 435, width - 92, 965)
+    draw.rounded_rectangle((shadow[0] + 10, shadow[1] + 14, shadow[2] + 10, shadow[3] + 14), radius=46, fill=(211, 220, 231))
+    draw.rounded_rectangle(shadow, radius=46, fill=(255, 255, 255), outline=(229, 234, 241), width=4)
+    photo_box = (145, 470, width - 145, 920)
     if product_photo:
         try:
             with Image.open(io.BytesIO(product_photo)) as source:
-                photo = ImageOps.contain(source.convert("RGB"), (photo_box[2] - photo_box[0] - 50, photo_box[3] - photo_box[1] - 50))
+                photo = ImageOps.contain(source.convert("RGBA"), (photo_box[2] - photo_box[0], photo_box[3] - photo_box[1]))
             px = (width - photo.width) // 2
             py = photo_box[1] + ((photo_box[3] - photo_box[1]) - photo.height) // 2
-            canvas.paste(photo, (px, py))
+            canvas.paste(photo, (px, py), photo if photo.mode == "RGBA" else None)
         except Exception:
-            draw.text((width // 2, 550), "PRODUCT", anchor="mm", font=font(58, True), fill=blue)
+            draw.text((width // 2, 690), "PRODUCT", anchor="mm", font=font(70, True), fill=accent)
     else:
-        draw.text((width // 2, 550), "FEATURED PRODUCT", anchor="mm", font=font(48, True), fill=blue)
+        draw.rounded_rectangle((300, 565, width - 300, 825), radius=42, fill=paper, outline=accent, width=7)
+        draw.text((width // 2, 650), "PRODUCT", anchor="mm", font=font(58, True), fill=accent)
+        draw.text((width // 2, 735), "PHOTO NOT ADDED", anchor="mm", font=font(25, True), fill=navy)
 
-    # Wrap long product names so the generated poster remains readable.
-    name = product_name or "Daily Essentials"
-    words, lines, line = name.split(), [], ""
-    for word in words:
-        trial = f"{line} {word}".strip()
-        if draw.textbbox((0, 0), trial, font=font(54, True))[2] > width - 140 and line:
-            lines.append(line)
-            line = word
-        else:
-            line = trial
-    if line:
-        lines.append(line)
-    y = 920
-    for item in lines[:2]:
-        draw.text((width // 2, y), item, anchor="mm", font=font(54, True), fill=navy)
-        y += 68
-
+    # Product name and offer panel.
+    name = (product_name or "Daily Essentials").strip()
+    name_font = fit_text(name, width - 160, 56)
+    draw.text((width // 2, 1015), name, anchor="mm", font=name_font, fill=navy)
     if price_text:
-        draw.rounded_rectangle((250, y + 12, width - 250, y + 112), radius=30, fill=(220, 38, 38))
-        draw.text((width // 2, y + 62), price_text[:28], anchor="mm", font=font(48, True), fill="white")
-        y += 140
-    if promo_line:
-        draw.text((width // 2, y + 25), promo_line[:90], anchor="mm", font=font(30, True), fill=(65, 75, 94))
+        draw.rounded_rectangle((185, 1070, width - 185, 1180), radius=36, fill=(206, 48, 55))
+        draw.text((width // 2, 1125), price_text[:34], anchor="mm", font=fit_text(price_text[:34], width - 430, 48), fill="white")
+    else:
+        draw.rounded_rectangle((245, 1070, width - 245, 1180), radius=36, fill=accent)
+        draw.text((width // 2, 1125), "GREAT VALUE • SHOP TODAY", anchor="mm", font=font(32, True), fill="white")
 
-    draw.rectangle((0, height - 125, width, height), fill=navy)
+    hook = (promo_line or "Visit us today for great value!").strip()
+    draw.text((width // 2, 1225), hook[:68], anchor="mm", font=fit_text(hook[:68], width - 130, 29), fill=navy)
+    draw.rectangle((0, 1280, width, height), fill=navy)
     footer = (shop_contact or "VISIT US TODAY").strip()[:70]
-    draw.text((width // 2, height - 62), footer, anchor="mm", font=font(27, True), fill="white")
+    draw.text((width // 2, 1315), footer, anchor="mm", font=fit_text(footer, width - 100, 25), fill="white")
+    if image_is_illustration:
+        draw.rounded_rectangle((width - 365, 900, width - 120, 945), radius=16, fill=highlight)
+        draw.text((width - 242, 922), "ILLUSTRATION", anchor="mm", font=font(18, True), fill=navy)
+
     output = io.BytesIO()
     canvas.save(output, format="PNG", optimize=True)
     return output.getvalue()

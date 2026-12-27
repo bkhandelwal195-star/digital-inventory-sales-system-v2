@@ -562,11 +562,12 @@ def main() -> None:
     st.title(f"🏷️ {shop_rec.get('shop_name', shop_id)} ({shop_id})")
     st.caption(role_badge(role, st.session_state.get("auth_worker_id")))
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         get_text(lang, "tab_counter"),
         get_text(lang, "tab_billing"),
         get_text(lang, "tab_shelves"),
         get_text(lang, "tab_promo"),
+        "📊 Reports",
     ])
 
     with tab1:
@@ -1223,7 +1224,17 @@ def main() -> None:
                 copy_text = f"{shop_rec.get('shop_name')} — Discover {item_label}. {promo_line}"
             st.text_area("Copyable Promo Text", value=copy_text, height=90, key="promo_copy_text")
 
-            photo_bytes = _product_photo_bytes(selected_prod, allow_badge=False) if selected_prod else None
+            poster_theme = st.selectbox(
+                "Poster Style",
+                ["Royal Blue", "Fresh Green", "Festive Orange"],
+                key="promo_poster_theme",
+                help="Choose a colour style for your shop advertisement.",
+            )
+            # If no real photo exists, use a clearly-labelled category illustration.
+            real_photo = _product_photo_bytes(selected_prod, allow_badge=False) if selected_prod else None
+            photo_bytes = real_photo or (
+                _product_photo_bytes(selected_prod, allow_badge=True) if selected_prod else None
+            )
             poster_bytes = build_promo_poster_bytes(
                 shop_name=str(shop_rec.get("shop_name") or "Your Shop"),
                 product_name=str(item_label),
@@ -1231,6 +1242,8 @@ def main() -> None:
                 promo_line=str(promo_line),
                 product_photo=photo_bytes,
                 shop_contact=str(shop_rec.get("contact") or ""),
+                theme=poster_theme,
+                image_is_illustration=bool(selected_prod and real_photo is None),
             )
             st.image(poster_bytes, caption="Generated promotional poster", use_container_width=True)
             safe_shop_name = "".join(ch if ch.isalnum() else "_" for ch in str(shop_rec.get("shop_name") or "shop"))
@@ -1256,13 +1269,50 @@ def main() -> None:
             if promos:
                 st.caption(f"Saved promos in workspace: {len(promos)}")
 
-        st.divider()
-        st.subheader("📊 Bills Export")
-        csv_data = _bills_csv(bills, is_owner=is_owner)
-        st.download_button(
-            "Download Bills CSV", data=csv_data.encode("utf-8"),
-            file_name=f"{shop_id}_bills.csv", mime="text/csv", key="promo_download_csv",
-        )
+
+    with tab5:
+        st.subheader("📊 Reports & Business Records")
+        st.caption("View your shop's sales here. You do not need to download a file to understand your business performance.")
+        completed_bills = [b for b in bills if str(b.get("status", "PAID")).upper() not in {"VOID", "CANCELLED"}]
+        total_sales = sum(_safe_float(b.get("total")) for b in completed_bills)
+        total_bills = len(completed_bills)
+        average_bill = total_sales / total_bills if total_bills else 0.0
+        rc1, rc2, rc3 = st.columns(3)
+        rc1.metric("Recorded Sales", format_currency(total_sales))
+        rc2.metric("Completed Bills", str(total_bills))
+        rc3.metric("Average Bill", format_currency(average_bill))
+
+        report_rows = []
+        for b in sorted(completed_bills, key=lambda x: str(x.get("timestamp", "")), reverse=True):
+            row = {
+                "Bill Number": b.get("bill_id", ""),
+                "Date & Time": b.get("timestamp", ""),
+                "Customer": b.get("customer") or "Walk-in Customer",
+                "Payment": b.get("payment_mode", "Cash"),
+                "Bill Amount": format_currency(_safe_float(b.get("total"))),
+                "Status": b.get("status", "PAID"),
+            }
+            if is_owner:
+                row["Profit"] = format_currency(_safe_float(b.get("profit")))
+            report_rows.append(row)
+        if report_rows:
+            st.markdown("**Recent completed sales**")
+            st.dataframe(report_rows, use_container_width=True, hide_index=True)
+        else:
+            st.info("No completed sales yet. Once a bill is completed, it will appear here automatically.")
+
+        with st.expander("⬇️ Download or share a spreadsheet report"):
+            st.write("This creates a report file that opens in Microsoft Excel or Google Sheets. You do not need to know anything about CSV files.")
+            csv_data = _bills_csv(completed_bills, is_owner=is_owner)
+            st.download_button(
+                "Download Sales Report (Excel / Google Sheets)",
+                data=csv_data.encode("utf-8-sig"),
+                file_name=f"{shop_id}_sales_report.csv",
+                mime="text/csv",
+                key="reports_download_sales",
+                help="After downloading, open the file with Excel or import it into Google Sheets.",
+            )
+            st.caption("The downloaded report contains completed bills only. Owner-only profit details are hidden from workers.")
 
 if __name__ == "__main__":
     main()
