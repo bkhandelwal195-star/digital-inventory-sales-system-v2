@@ -1,7 +1,14 @@
+
 import hashlib
+import hmac
 import re
+import secrets
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
+
+
+_HASH_PREFIX = "pbkdf2_sha256"
+_PBKDF2_ITERATIONS = 310000
 
 
 def normalize_shop_id(raw: str) -> str:
@@ -15,15 +22,57 @@ def normalize_worker_id(raw: str) -> str:
 
 
 def hash_secret(secret: str) -> str:
-    return hashlib.sha256((secret or "").encode("utf-8")).hexdigest()
+    value = str(secret or "")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        value.encode("utf-8"),
+        salt,
+        _PBKDF2_ITERATIONS,
+    )
+    return (
+        f"{_HASH_PREFIX}${_PBKDF2_ITERATIONS}"
+        f"${salt.hex()}${digest.hex()}"
+    )
 
 
 def _verify_secret(plain: str, stored: str) -> bool:
-    if not stored:
+    value = str(plain or "")
+    saved = str(stored or "")
+
+    if not saved:
         return False
-    if stored == plain:
-        return True
-    return hash_secret(plain) == stored
+
+    if saved.startswith(_HASH_PREFIX + "$"):
+        try:
+            parts = saved.split("$")
+            if len(parts) != 4:
+                return False
+
+            iterations = int(parts[1])
+            salt = bytes.fromhex(parts[2])
+            expected = bytes.fromhex(parts[3])
+
+            if iterations <= 0 or not salt or not expected:
+                return False
+
+            actual = hashlib.pbkdf2_hmac(
+                "sha256",
+                value.encode("utf-8"),
+                salt,
+                iterations,
+            )
+            return hmac.compare_digest(actual, expected)
+        except (ValueError, TypeError):
+            return False
+
+    # Compatibility with passwords saved by the older version.
+    if re.fullmatch(r"[0-9a-fA-F]{64}", saved):
+        old_hash = hashlib.sha256(value.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(old_hash.lower(), saved.lower())
+
+    # Compatibility with older plain-text records.
+    return hmac.compare_digest(value, saved)
 
 
 def _seed_demo_products() -> List[Dict[str, Any]]:
@@ -84,7 +133,13 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
             "phone": "9845011122",
             "payment_mode": "Cash",
             "items": [
-                {"id": "P101", "name": "Sunlite Oil 1L", "qty": 2, "sell_price": 135.0, "buy_price": 110.0}
+                {
+                    "id": "P101",
+                    "name": "Sunlite Oil 1L",
+                    "qty": 2,
+                    "sell_price": 135.0,
+                    "buy_price": 110.0,
+                }
             ],
             "total": 270.0,
             "profit": 50.0,
@@ -98,7 +153,13 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
             "phone": "9845022233",
             "payment_mode": "UPI",
             "items": [
-                {"id": "P102", "name": "Basmati Rice 5kg", "qty": 1, "sell_price": 420.0, "buy_price": 350.0}
+                {
+                    "id": "P102",
+                    "name": "Basmati Rice 5kg",
+                    "qty": 1,
+                    "sell_price": 420.0,
+                    "buy_price": 350.0,
+                }
             ],
             "total": 420.0,
             "profit": 70.0,
@@ -112,7 +173,13 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
             "phone": "",
             "payment_mode": "Split",
             "items": [
-                {"id": "P101", "name": "Sunlite Oil 1L", "qty": 1, "sell_price": 135.0, "buy_price": 110.0}
+                {
+                    "id": "P101",
+                    "name": "Sunlite Oil 1L",
+                    "qty": 1,
+                    "sell_price": 135.0,
+                    "buy_price": 110.0,
+                }
             ],
             "total": 135.0,
             "profit": 25.0,
@@ -146,7 +213,13 @@ def _build_demo_record() -> Dict[str, Any]:
                 "timestamp": now_iso,
                 "customer": "Walk-in",
                 "items": [
-                    {"id": "P101", "name": "Sunlite Oil 1L", "qty": 2, "sell_price": 135.0, "buy_price": 110.0}
+                    {
+                        "id": "P101",
+                        "name": "Sunlite Oil 1L",
+                        "qty": 2,
+                        "sell_price": 135.0,
+                        "buy_price": 110.0,
+                    }
                 ],
                 "total": 270.0,
                 "status": "HELD",
@@ -161,12 +234,15 @@ def _build_demo_record() -> Dict[str, Any]:
 def ensure_demo_shop(data: Dict[str, Any]) -> Dict[str, Any]:
     shops = data.setdefault("shops", {})
     users = data.setdefault("users", {})
+
     existing = shops.get("demo_shop") or users.get("demo_shop")
+
     if not isinstance(existing, dict):
         rec = _build_demo_record()
         shops["demo_shop"] = rec
         users["demo_shop"] = rec
         return data
+
     existing.setdefault("shop_id", "demo_shop")
     existing.setdefault("shop_name", "Chandralekha General Store")
     existing.setdefault("contact", "Hosapete, Karnataka")
@@ -175,18 +251,29 @@ def ensure_demo_shop(data: Dict[str, Any]) -> Dict[str, Any]:
     existing.setdefault("password", hash_secret("demo123"))
     existing.setdefault(
         "workers",
-        {"worker_1": {"label": "Counter Staff 1", "pin_hash": hash_secret("demo123"), "active": True}},
+        {
+            "worker_1": {
+                "label": "Counter Staff 1",
+                "pin_hash": hash_secret("demo123"),
+                "active": True,
+            }
+        },
     )
+
     if not existing.get("products"):
         existing["products"] = _seed_demo_products()
+
     if not existing.get("bills"):
         existing["bills"] = _seed_demo_bills()
+
     existing.setdefault("holds", [])
     existing.setdefault("returns", [])
     existing.setdefault("promos", [])
     existing["is_demo"] = True
+
     shops["demo_shop"] = existing
     users["demo_shop"] = existing
+
     return data
 
 
@@ -204,30 +291,45 @@ def authenticate_shop_session(
     secret: str,
     worker_id_raw: str = "worker_1",
 ) -> Tuple[bool, str, Optional[str], Optional[str]]:
+
     sid = normalize_shop_id(shop_id_raw)
+
     shops = data.get("shops") or {}
     users = data.get("users") or {}
     rec = shops.get(sid) or users.get(sid)
+
     if not isinstance(rec, dict):
         return False, f"Workspace '{sid}' not found.", None, None
 
     if role == "owner":
         owner_hash = str(rec.get("owner_password") or "")
+
         if not _verify_secret(secret, owner_hash):
             return False, "Invalid Owner password.", None, None
+
         return True, "Signed in as Owner.", sid, None
+
+    if role != "worker":
+        return False, "Invalid login role.", None, None
 
     wid = normalize_worker_id(worker_id_raw)
     workers = rec.get("workers") or {}
     w_rec = workers.get(wid)
+
     if isinstance(w_rec, dict):
         if not w_rec.get("active", True):
             return False, f"Worker '{wid}' is inactive.", None, None
+
         if _verify_secret(secret, str(w_rec.get("pin_hash") or "")):
             return True, "Signed in as Worker.", sid, wid
+
         return False, "Invalid Worker PIN.", None, None
 
-    fallback_hash = str(rec.get("user_password") or rec.get("password") or "")
+    fallback_hash = str(
+        rec.get("user_password") or rec.get("password") or ""
+    )
+
     if _verify_secret(secret, fallback_hash):
         return True, "Signed in as Worker.", sid, wid
+
     return False, "Invalid Worker credentials.", None, None
