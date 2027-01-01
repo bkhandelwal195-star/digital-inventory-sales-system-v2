@@ -360,7 +360,7 @@ def build_promo_poster_bytes(
 
     photo_loaded = False
 
-    if product_photo and not image_is_illustration:
+    if product_photo:
         try:
             with Image.open(io.BytesIO(product_photo)) as source:
                 photo = ImageOps.exif_transpose(source).convert("RGB")
@@ -368,46 +368,37 @@ def build_promo_poster_bytes(
                     photo,
                     (box[2] - box[0] - 50, box[3] - box[1] - 50)
                 )
-
                 x = (width - photo.width) // 2
-                y = box[1] + (
-                    box[3] - box[1] - photo.height
-                ) // 2
-
+                y = box[1] + (box[3] - box[1] - photo.height) // 2
                 canvas.paste(photo, (x, y))
                 photo_loaded = True
-
         except Exception:
             photo_loaded = False
 
     if not photo_loaded:
         draw.text(
-            (width // 2, 600),
-            "PRODUCT PHOTO",
-            anchor="mm",
-            font=font(42, True),
-            fill=(100, 116, 139)
+            (width // 2, 600), "PRODUCT PHOTO", anchor="mm",
+            font=font(42, True), fill=(100, 116, 139)
         )
-
         draw.text(
-            (width // 2, 665),
-            "REAL PHOTO NOT ADDED",
-            anchor="mm",
-            font=font(22, True),
-            fill=(148, 163, 184)
+            (width // 2, 665), "REAL PHOTO NOT ADDED", anchor="mm",
+            font=font(22, True), fill=(148, 163, 184)
+        )
+    elif image_is_illustration:
+        draw.rounded_rectangle((width // 2 - 175, 850, width // 2 + 175, 890), radius=12, fill=navy)
+        draw.text(
+            (width // 2, 870), "ILLUSTRATION • NOT PRODUCT PHOTO", anchor="mm",
+            font=font(15, True), fill=(255, 255, 255)
         )
 
-    # Product name
+    # Product name wraps to two lines rather than overflowing the poster.
     name = (product_name or "Product").strip()
-    name_font = fit_text(name, width - 140, 48)
-
-    draw.text(
-        (width // 2, 960),
-        name,
-        anchor="mm",
-        font=name_font,
-        fill=navy
-    )
+    name_font = fit_text(name, width - 140, 42)
+    name_lines = wrap_text(name, name_font, width - 140)[:2]
+    name_y = 938 if len(name_lines) > 1 else 960
+    for line in name_lines:
+        draw.text((width // 2, name_y), line, anchor="mm", font=name_font, fill=navy)
+        name_y += 42
 
     # Price panel
     if price_text:

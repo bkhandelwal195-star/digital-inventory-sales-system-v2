@@ -1,24 +1,43 @@
-SMARTSHOP MANAGER v2 — ONLY REMAINING IMPROVEMENTS / SETUP
+SMARTSHOP MANAGER v2 — IMPLEMENTATION AND VERIFICATION CHECKLIST
 
-FIXED IN THIS PACKAGE
-[Added] Owner can create a worker and prepare a WhatsApp invitation using the worker's number entered at runtime. The owner reviews and presses Send. No phone number is hardcoded or stored in the worker record.
-[Added] Invitation text does not include the temporary password/PIN. Share that separately through a trusted channel.
-[Added] If WhatsApp cannot open or no number is entered, worker account creation still works and the invitation text remains visible for copying.
-[Added] streamlit-autorefresh is optional at runtime. If the add-on is unavailable, the main app still starts and can be refreshed manually.
-[Added] If Supabase setup/connection fails during initial load or ordinary save, the app continues in local demo mode with a visible warning instead of stopping.
-[Added] Editable sample product data is separated into sample_products.json (15 demo items). If that file is absent, the app has an embedded minimal fallback.
-[Added] Product image URLs are treated as optional; image failures do not block inventory or billing.
+IMPLEMENTED IN THIS PACKAGE
+[Done] Separate Edit Existing SKU workflow with Set Current Stock, Add Restock Quantity and Keep Current Stock actions.
+[Done] POS cart supports quantity changes and removing an individual item before completing a bill.
+[Done] Worker invitations can prepare WhatsApp or email messages; the owner still sends them manually.
+[Done] Existing Add / Restock SKU section explains that matching products receive an additive restock quantity.
+[Done] Product edit validation for required names, duplicate names and expiry dates.
+[Done] Typo-tolerant product search in addition to exact and partial matches.
+[Done] Dashboard and report profit figures subtract recorded profit refunds.
+[Done] Excel Sold Items sheet subtracts returned quantities from net item quantities.
+[Done] Reports period selector supports All Time, Today, Last 7 Days, This Month and Custom Dates.
+[Done] Poster displays supplied category illustrations with an explicit illustration label and wraps long product names.
+[Done] Receipt printing no longer uses custom HTML/JavaScript; users print the downloaded PDF from their PDF viewer.
+[Done] Cloud storage fails closed when Supabase is configured but unavailable; it does not silently write a second local copy.
+[Done] Local JSON mode remains available when both Supabase settings are absent.
+[Done] Existing demo shop data is no longer automatically repopulated with missing sample products or default passwords.
+[Done] Demo product and seeded bill naming is consistent.
+[Done] Dev Container launches Streamlit without disabling CORS or XSRF protections.
 
-SETUP / TEST STILL REQUIRED
-[Setup] For persistent hosted data, run supabase_setup.sql and add SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY in Streamlit Community Cloud Secrets. Never put the service key in GitHub.
-[Test] Test cloud persistence by adding a product, restarting/reopening the app, and confirming the product remains.
-[Test] Test two browser sessions selling the last available stock. Only valid sales should succeed.
-[Test] Test WhatsApp invitation on a phone. The app opens a pre-filled WhatsApp message; the owner must press Send. This is not automatic API delivery.
-[Test] Test phone and desktop layouts on actual devices.
-[Test] Test remote product image loading in the deployed environment.
+LOCAL CHECKS COMPLETED
+- Python syntax compilation for all five Python modules.
+- Sample catalogue JSON parsing and 15-product seed check.
+- Fresh demo owner and worker authentication checks.
+- Existing demo product preservation check.
+- Local JSON save/load and completed-sale stock deduction test.
+- Invalid sale quantity rejection test.
+- Configured but unavailable Supabase failure test: no local fallback file was created.
+- Typo and partial product search tests.
+- PNG poster generation for all three themes at 1080 x 1350, including long product text.
 
-PHOTO NOTE
-The sample_products.json file contains 15 product records and remote product-photo URLs. Third-party image binaries could not be retrieved and verified in the package-building environment, so this ZIP does not claim to contain bundled retailer product-photo files. If a retailer host blocks a URL, a neutral category tile is shown. Upload shop-owned product photos through Product Management to store them with the product record.
+LIVE / ENVIRONMENT TESTS STILL REQUIRED
+- Install dependencies and run the complete Streamlit UI in a browser.
+- Test the new edit workflow on the deployed app, including exact stock replacement and additive restock.
+- Run supabase_setup.sql in the actual Supabase project and test cloud reads, saves, returns and simultaneous browser sessions.
+- Test phone and desktop layouts on actual devices.
+- Test WhatsApp link opening and user-controlled sending.
+- Test external image URL availability and physical printer/PDF viewer behaviour.
 
-IMPORTANT FALLBACK LIMIT
-Local JSON mode keeps the app usable for a demo, but Streamlit Community Cloud local files are not guaranteed to survive sleep/restart/redeployment. Supabase setup is required for persistent hosted storage. If a cloud sale request times out after cloud mode was active, the app does not replay it locally because the cloud transaction may already have committed; verify the bill list before retrying.
+STORAGE RULE
+- No Supabase credentials: local JSON demo mode. Hosted Streamlit local files are not durable.
+- Supabase credentials configured: cloud mode only. If cloud setup/connection fails, the affected operation fails visibly; there is no local fallback.
+- Never commit service keys, .env files, secrets.toml or real shop data.

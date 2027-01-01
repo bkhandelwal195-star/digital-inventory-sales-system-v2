@@ -2,17 +2,16 @@ import base64
 import csv
 import io
 import json
-import html
 import math
 import re
 import urllib.request
 from urllib.parse import quote
+from difflib import SequenceMatcher
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 import streamlit as st
-import streamlit.components.v1 as components
 try:
     from streamlit_autorefresh import st_autorefresh
 except Exception:  # Optional convenience; core app works without it.
@@ -64,6 +63,38 @@ def _safe_int(val: Any, default: int = 0) -> int:
     except (TypeError, ValueError, OverflowError):
         return default
 
+def _bill_cost_review_pending(bill: Dict[str, Any]) -> bool:
+    if bool(bill.get("profit_cost_review", False)):
+        return True
+    for item in bill.get("items", []) if isinstance(bill.get("items", []), list) else []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("needs_cost_review"):
+            return True
+        if _safe_float(item.get("sell_price")) > 0 and _safe_float(item.get("buy_price")) <= 0:
+            return True
+    return False
+
+
+
+def _search_product_match(query: str, product: Dict[str, Any]) -> bool:
+    """Match exact/partial fields first, then tolerate a small single-word typo."""
+    q = " ".join(str(query or "").lower().split())
+    if not q:
+        return True
+    fields = [str(product.get(k, "")).lower() for k in ("id", "brand", "name", "category")]
+    if any(q in value for value in fields):
+        return True
+    q_words = q.split()
+    field_words = {word for value in fields for word in re.findall(r"[a-z0-9]+", value)}
+    if not q_words:
+        return False
+    for word in q_words:
+        if any(SequenceMatcher(None, word, candidate).ratio() >= 0.78 for candidate in field_words):
+            continue
+        if not any(word in value for value in fields):
+            return False
+    return True
 
 def _days_left(expiry_str: str) -> Optional[int]:
     if not expiry_str:
@@ -249,7 +280,7 @@ def _bills_csv(bills: List[Dict[str, Any]], is_owner: bool) -> str:
     buf = io.StringIO()
     cols = ["bill_id", "timestamp", "customer", "phone", "payment_mode", "total", "status"]
     if is_owner:
-        cols.append("profit")
+        cols.extend(["profit_known_costs", "profit_cost_review_pending"])
     writer = csv.DictWriter(buf, fieldnames=cols)
     writer.writeheader()
     for b in bills:
@@ -263,7 +294,8 @@ def _bills_csv(bills: List[Dict[str, Any]], is_owner: bool) -> str:
             "status": b.get("status", "PAID"),
         }
         if is_owner:
-            row["profit"] = max(0.0, _safe_float(b.get("profit")) - _safe_float(b.get("profit_refund")))
+            row["profit_known_costs"] = (_safe_float(b.get("profit")) - _safe_float(b.get("profit_refund")))
+            row["profit_cost_review_pending"] = _bill_cost_review_pending(b)
         writer.writerow(row)
     return buf.getvalue()
 
@@ -280,7 +312,7 @@ def _sales_xlsx(bills: List[Dict[str, Any]], is_owner: bool, shop_name: str) -> 
     ws.title = "Sales Summary"
     headers = ["Bill Number", "Date & Time", "Customer", "Phone", "Payment", "Bill Amount", "Status"]
     if is_owner:
-        headers.append("Profit")
+        headers.extend(["Profit (known costs)", "Cost Review Pending"])
     ws.append([shop_name])
     ws.append(["Sales report generated", datetime.now().strftime("%Y-%m-%d %H:%M")])
     ws.append(headers)
@@ -289,12 +321,18 @@ def _sales_xlsx(bills: List[Dict[str, Any]], is_owner: bool, shop_name: str) -> 
     for bill in bills:
         row = [bill.get("bill_id", ""), bill.get("timestamp", ""), bill.get("customer", "Walk-in"), bill.get("phone", ""), bill.get("payment_mode", "Cash"), max(0.0, _safe_float(bill.get("total")) - _safe_float(bill.get("refund_total"))), bill.get("status", "PAID")]
         if is_owner:
-            row.append(max(0.0, _safe_float(bill.get("profit")) - _safe_float(bill.get("profit_refund"))))
+            row.extend([
+                (_safe_float(bill.get("profit")) - _safe_float(bill.get("profit_refund"))),
+                _bill_cost_review_pending(bill),
+            ])
         ws.append(row)
-        for item in bill.get("items", []):
+        returned_map = bill.get("returned_qty", {}) if isinstance(bill.get("returned_qty", {}), dict) else {}
+        for item_index, item in enumerate(bill.get("items", [])):
             qty = _safe_int(item.get("qty"))
+            returned = max(0, _safe_int(returned_map.get(str(item_index), 0)))
+            net_qty = max(0, qty - returned)
             price = _safe_float(item.get("sell_price"))
-            items_ws.append([bill.get("bill_id", ""), bill.get("timestamp", ""), item.get("name", ""), qty, price, round(qty * price, 2)])
+            items_ws.append([bill.get("bill_id", ""), bill.get("timestamp", ""), item.get("name", ""), net_qty, price, round(net_qty * price, 2)])
     for sheet in (ws, items_ws):
         header_row = 3 if sheet is ws else 1
         for cell in sheet[header_row]:
@@ -336,7 +374,7 @@ def _sales_report_pdf(bills: List[Dict[str, Any]], is_owner: bool, shop_name: st
              Paragraph(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} | Bills: {len(valid)} | Net sales: ₹{net_sales:.2f}", styles["Normal"]), Spacer(1, 6*mm)]
     headers = ["Bill", "Date", "Customer", "Payment", "Net Amount", "Status"]
     if is_owner:
-        headers.append("Net Profit")
+        headers.extend(["Net Profit (known costs)", "Cost Review"])
     rows = [headers]
     for bill in sorted(valid, key=lambda x: str(x.get("timestamp", ""))):
         row = [escape(str(bill.get("bill_id", ""))), escape(str(bill.get("timestamp", ""))[:19]),
@@ -344,7 +382,10 @@ def _sales_report_pdf(bills: List[Dict[str, Any]], is_owner: bool, shop_name: st
                f"₹{max(0.0, _safe_float(bill.get('total')) - _safe_float(bill.get('refund_total'))):.2f}",
                escape(str(bill.get("status", "PAID")))]
         if is_owner:
-            row.append(f"₹{max(0.0, _safe_float(bill.get('profit')) - _safe_float(bill.get('profit_refund'))):.2f}")
+            row.extend([
+                f"₹{(_safe_float(bill.get('profit')) - _safe_float(bill.get('profit_refund'))):.2f}",
+                "Pending" if _bill_cost_review_pending(bill) else "Complete",
+            ])
         rows.append(row)
     table = Table(rows, repeatRows=1)
     table.setStyle(TableStyle([("BACKGROUND", (0,0), (-1,0), colors.HexColor("#183B56")),
@@ -383,31 +424,6 @@ def _receipt_pdf(shop_name: str, contact: str, bill: Dict[str, Any]) -> bytes:
     story += [table, Spacer(1, 5*mm), Paragraph(f"<b>Total: ₹{_safe_float(bill.get('total')):.2f}</b>", styles["Heading2"]), Paragraph(f"Payment: {bill.get('payment_mode','Cash')}", styles["Normal"]), Spacer(1, 8*mm), Paragraph("Thank you! Visit again.", styles["Heading3"])]
     doc.build(story)
     return output.getvalue()
-
-def _receipt_print_html(shop_name: str, contact: str, bill: Dict[str, Any]) -> str:
-    """Build a self-contained receipt preview with a browser print button."""
-    esc = lambda value: html.escape(str(value if value is not None else ""))
-    rows = "".join(
-        f"<tr><td>{esc(item.get('name','Product'))}</td><td>{_safe_int(item.get('qty'))}</td>"
-        f"<td>₹{_safe_float(item.get('sell_price')):.2f}</td>"
-        f"<td>₹{_safe_int(item.get('qty')) * _safe_float(item.get('sell_price')):.2f}</td></tr>"
-        for item in bill.get("items", [])
-    )
-    return f"""<!doctype html><html><head><meta charset='utf-8'><style>
-    body{{font-family:Arial,sans-serif;color:#172b3a;margin:0;padding:14px;background:#f4f7fa}}
-    .receipt{{max-width:560px;margin:0 auto;background:white;padding:24px;border:1px solid #dce4eb;border-radius:10px}}
-    h2{{margin:0 0 4px;text-align:center}}.muted{{text-align:center;color:#526575;font-size:13px}}
-    .meta{{margin:18px 0;line-height:1.7;font-size:14px}}table{{width:100%;border-collapse:collapse;font-size:13px}}
-    th{{background:#183b56;color:white}}th,td{{padding:9px 6px;border-bottom:1px solid #dce4eb;text-align:right}}
-    th:first-child,td:first-child{{text-align:left}}.total{{font-size:20px;text-align:right;font-weight:bold;margin-top:16px}}
-    .thanks{{text-align:center;margin-top:20px}}button{{display:block;margin:18px auto 0;padding:11px 22px;border:0;border-radius:7px;background:#1769aa;color:white;font-weight:bold;cursor:pointer}}
-    @media print{{body{{background:white;padding:0}}.receipt{{border:0;border-radius:0;max-width:none;padding:8mm}}button{{display:none}}}}
-    </style></head><body><div class='receipt'><h2>{esc(shop_name)}</h2><div class='muted'>{esc(contact)}</div>
-    <div class='meta'><b>Bill:</b> {esc(bill.get('bill_id',''))}<br><b>Date:</b> {esc(bill.get('timestamp',''))}<br>
-    <b>Customer:</b> {esc(bill.get('customer','Walk-in'))}<br><b>Payment:</b> {esc(bill.get('payment_mode','Cash'))}</div>
-    <table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>{rows}</tbody></table>
-    <div class='total'>TOTAL: ₹{_safe_float(bill.get('total')):.2f}</div><div class='thanks'>Thank you! Visit again.</div>
-    <button onclick='window.focus();window.print()'>Print Receipt</button></div></body></html>"""
 
 def _init_session() -> None:
     st.session_state.setdefault("lang", "en")
@@ -652,16 +668,6 @@ def _render_login(lang: str) -> None:
 def main() -> None:
     st.set_page_config(page_title="SmartShop Manager v2", layout="wide")
     _init_session()
-    st.markdown("""<style>
-    @media (max-width: 700px) {
-      .block-container {padding-left: .7rem !important; padding-right: .7rem !important; padding-top: .8rem !important;}
-      [data-testid='stHorizontalBlock'] {gap: .45rem !important;}
-      [data-testid='stMetric'] {padding: .55rem !important;}
-      [data-testid='stTabs'] button {font-size: .78rem !important; padding: .35rem .45rem !important;}
-      h1 {font-size: 1.55rem !important;} h2 {font-size: 1.25rem !important;}
-    }
-    </style>""", unsafe_allow_html=True)
-
     with st.sidebar:
         current_lang = str(st.session_state.get("lang") or "en")
         lang_choice = st.selectbox(
@@ -692,6 +698,7 @@ def main() -> None:
                         new_wlabel = st.text_input("Worker name / label", placeholder="Counter Staff 2")
                         new_wpass = st.text_input("Temporary password / PIN", type="password")
                         invite_phone = st.text_input("Worker WhatsApp number (optional)", placeholder="10-digit number or country code")
+                        invite_email = st.text_input("Worker email address (optional)", placeholder="worker@example.com")
                         add_worker = st.form_submit_button("Create Worker Account", use_container_width=True)
                     if add_worker:
                         normalized = re.sub(r"[^a-z0-9_]+", "_", (new_wid or "").strip().lower()).strip("_")
@@ -700,6 +707,8 @@ def main() -> None:
                             st.error("Enter a Worker ID and a password/PIN of at least 4 characters.")
                         elif invite_phone.strip() and (len(digits) < 10 or len(digits) > 15):
                             st.error("Enter a valid WhatsApp number, including country code if needed.")
+                        elif invite_email.strip() and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", invite_email.strip()):
+                            st.error("Enter a valid email address or leave it blank.")
                         elif normalized == "owner" or normalized in workers:
                             st.error("That Worker ID already exists or is reserved.")
                         else:
@@ -713,6 +722,7 @@ def main() -> None:
                                     "worker_id": normalized,
                                     "worker_label": (new_wlabel.strip() or normalized),
                                     "phone": digits,
+                                    "email": invite_email.strip(),
                                     "shop_name": str(rec.get("shop_name", shop_id)),
                                     "shop_id": shop_id,
                                     "app_url": "https://digital-inventory-sales-system-v2-jrpyfugu862qtfz9xzvuef.streamlit.app/",
@@ -736,10 +746,17 @@ def main() -> None:
                         if phone_digits:
                             if len(phone_digits) == 10:
                                 phone_digits = "91" + phone_digits
-                            wa_url = "https://wa.me/" + phone_digits + "?text=" + quote(invite_message)
-                            st.link_button("Send WhatsApp Invitation", wa_url, use_container_width=True)
+                            wa_url = "https://wa.me/" + phone_digits + "?text=" + quote(invite_message, safe="")
+                            st.link_button("Prepare WhatsApp Invitation", wa_url, use_container_width=True)
                         else:
-                            st.caption("No phone number was saved. Enter the worker's number in WhatsApp manually.")
+                            st.caption("No WhatsApp number was entered.")
+                        email_address = str(pending_invite.get("email", "")).strip()
+                        if email_address:
+                            mail_subject = quote("SmartShop Manager — Worker Invitation", safe="")
+                            mail_body = quote(invite_message, safe="")
+                            st.link_button("Prepare Email Invitation", f"mailto:{email_address}?subject={mail_subject}&body={mail_body}", use_container_width=True)
+                        if not phone_digits and not email_address:
+                            st.caption("No contact details were entered. Copy the invitation above and share it manually.")
                         if st.button("Dismiss invitation preview", key="dismiss_worker_invite"):
                             st.session_state.pop("pending_worker_invite", None)
                             _safe_rerun()
@@ -893,8 +910,8 @@ def main() -> None:
                     continue
             filtered_bills.append(b)
 
-        total_rev = sum(_safe_float(b.get("total")) for b in filtered_bills)
-        total_prof = sum(_safe_float(b.get("profit")) for b in filtered_bills)
+        total_rev = sum(max(0.0, _safe_float(b.get("total")) - _safe_float(b.get("refund_total"))) for b in filtered_bills)
+        total_prof = sum((_safe_float(b.get("profit")) - _safe_float(b.get("profit_refund"))) for b in filtered_bills)
         cash_sum, upi_sum, split_sum = payment_split_summary(filtered_bills)
 
         out_of_stock = [p for p in products if _safe_int(p.get("stock")) <= 0]
@@ -905,24 +922,27 @@ def main() -> None:
         expired_items = []
         saved_value = 0.0
         for p in products:
+            val = _safe_float(p.get("sell_price")) * _safe_int(p.get("stock"))
+            saved_value += val
             dl = _days_left(str(p.get("expiry", "")))
             if dl is None:
                 continue
-            val = _safe_float(p.get("sell_price")) * _safe_int(p.get("stock"))
             if dl < 0:
                 expired_items.append((p, dl))
             elif dl <= 30:
                 expiring_soon.append((p, dl))
-            saved_value += val
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric(get_text(lang, "rev"), format_currency(total_rev))
         c1.caption(
             f"Cash: {format_currency(cash_sum)} | UPI: {format_currency(upi_sum)} | "
-            f"Split: {format_currency(split_sum)}"
+            f"Split: {format_currency(split_sum)} (recorded payments before refunds)"
         )
         if is_owner:
-            c2.metric(get_text(lang, "prof"), format_currency(total_prof))
+            c2.metric("Gross Profit (known costs)", format_currency(total_prof))
+            pending_cost_bills = sum(1 for b in filtered_bills if _bill_cost_review_pending(b))
+            if pending_cost_bills:
+                c2.caption(f"Purchase-cost review pending in {pending_cost_bills} bill(s); these items are excluded from profit.")
         else:
             c2.metric("Bills Count", str(len(filtered_bills)))
         c3.metric(get_text(lang, "saved"), format_currency(saved_value))
@@ -968,11 +988,7 @@ def main() -> None:
         matching = [
             p
             for p in products
-            if not query
-            or query in str(p.get("id", "")).lower()
-            or query in str(p.get("brand", "")).lower()
-            or query in str(p.get("name", "")).lower()
-            or query in str(p.get("category", "")).lower()
+            if _search_product_match(query, p)
         ]
         if view_mode == "List":
             rows = []
@@ -1061,10 +1077,29 @@ def main() -> None:
                     st.caption("Cart is empty.")
                 else:
                     subtotal = 0.0
-                    for item in cart:
+                    cart_changed = False
+                    for cart_index, item in enumerate(cart):
                         line = item["qty"] * item["sell_price"]
                         subtotal += line
-                        st.write(f"• {item['name']} × {item['qty']} = **{format_currency(line)}**")
+                        available_now = next((max(0, _safe_int(p.get("stock"))) for p in products if str(p.get("id")) == str(item.get("id"))), 0)
+                        cart_cols = st.columns([4, 1, 1])
+                        cart_cols[0].write(f"**{item['name']}** · {format_currency(line)}")
+                        new_qty = cart_cols[1].number_input(
+                            "Qty", min_value=1, max_value=max(1, _safe_int(item.get("qty")), available_now),
+                            value=max(1, _safe_int(item.get("qty"), 1)), step=1,
+                            key=f"cart_qty_{item.get('id')}",
+                        )
+                        if int(new_qty) != _safe_int(item.get("qty")):
+                            item["qty"] = int(new_qty)
+                            cart_changed = True
+                        if cart_cols[2].button("Remove", key=f"cart_remove_{item.get('id')}"):
+                            cart.pop(cart_index)
+                            cart_changed = True
+                            break
+                    if cart_changed:
+                        st.session_state["cart"] = cart
+                        _safe_rerun()
+                    subtotal = sum(_safe_int(item.get("qty")) * _safe_float(item.get("sell_price")) for item in cart)
                     st.markdown(f"### Total: {format_currency(subtotal)}")
                     cust_name = st.text_input("Customer Name", value="Walk-in", key="pos_cust_name")
                     cust_phone = st.text_input("Phone / WhatsApp (optional)", key="pos_cust_phone")
@@ -1185,11 +1220,7 @@ def main() -> None:
                 mime="application/pdf",
                 key="pos_download_receipt_pdf",
             )
-            st.markdown("**Direct print** — use the button below to open your browser's print dialog and select a connected printer or Save as PDF.")
-            components.html(
-                _receipt_print_html(str(shop_rec.get("shop_name", shop_id)), str(shop_rec.get("contact", "")), last_bill),
-                height=390, scrolling=True
-            )
+            st.info("To print this receipt, open the downloaded PDF and use your PDF viewer's Print command (Ctrl+P on a computer). Select a connected printer or Save as PDF.")
 
         if holds:
             st.subheader("🗂️ Held Pre-Orders")
@@ -1288,8 +1319,9 @@ def main() -> None:
                                                 target_b["status"] = "VOID" if all_returned else "PARTIALLY_RETURNED"
                                                 target_b["refund_total"] = round(_safe_float(target_b.get("refund_total")) + refund_amount, 2)
                                                 unit_cost = _safe_float(target_item.get("buy_price"))
-                                                profit_refund = round(qty_now * max(0.0, _safe_float(target_item.get("sell_price")) - unit_cost), 2)
-                                                target_b["profit_refund"] = round(_safe_float(target_b.get("profit_refund")) + profit_refund, 2)
+                                                if not _bill_cost_review_pending(target_b):
+                                                    profit_refund = round(qty_now * (_safe_float(target_item.get("sell_price")) - unit_cost), 2)
+                                                    target_b["profit_refund"] = round(_safe_float(target_b.get("profit_refund")) + profit_refund, 2)
                                                 ok, msg = save_all_data(cur_data)
                                                 if ok:
                                                     st.success(f"Return saved. {qty_now} item(s) added back to stock; refund {format_currency(refund_amount)} recorded.")
@@ -1314,6 +1346,7 @@ def main() -> None:
 
         with st.container(border=True):
             st.subheader("📥 Add / Restock SKU")
+            st.caption("For an existing product, this operation ADDS the entered quantity to current stock. Use Edit Existing SKU below to replace stock or change product details.")
             cat_choice = st.selectbox(
                 "Category",
                 ["Grocery", "Home Care", "Snacks", "Beverages", "Personal Care", "Custom / Type Own..."],
@@ -1348,7 +1381,9 @@ def main() -> None:
                     if is_owner
                     else 0.0
                 )
-                needs_review = False if is_owner else st.checkbox("Flag needs_cost_review for Owner")
+                needs_review = False if is_owner else True
+                if not is_owner:
+                    st.caption("Purchase cost is hidden from workers. The Owner will review and enter it before profit figures are treated as complete.")
                 uploaded_photo = st.file_uploader(
                     "Attach / Replace Photo (JPG/PNG/JFIF)",
                     type=["jpg", "jpeg", "png", "jfif"],
@@ -1377,15 +1412,19 @@ def main() -> None:
                                 if cur_shop is None:
                                     st.error("Shop record missing.")
                                 else:
-                                    existing = next(
-                                        (
-                                            p
-                                            for p in cur_shop["products"]
-                                            if str(p.get("name", "")).strip().lower() == clean_name.lower()
-                                        ),
+                                    same_name = next(
+                                        (p for p in cur_shop["products"]
+                                         if str(p.get("name", "")).strip().casefold() == clean_name.casefold()),
                                         None,
                                     )
-                                    if existing is None:
+                                    if same_name is not None and str(same_name.get("brand", "")).strip().casefold() != (brand.strip() or "General").casefold():
+                                        st.error("A product with this name already exists under a different brand. Use Edit Existing SKU or enter the correct product name to avoid a duplicate.")
+                                        existing = None
+                                        name_conflict = True
+                                    else:
+                                        existing = same_name
+                                        name_conflict = False
+                                    if existing is None and not name_conflict:
                                         new_id = _next_product_id(cur_shop["products"])
                                         rec = {
                                             "id": new_id,
@@ -1408,33 +1447,97 @@ def main() -> None:
                                             f"ADDED {new_id} ({clean_name}) · Category: {final_category} · "
                                             f"Stock: {int(stock_add)} · Photo: {'Attached' if photo_b64 else 'None'}"
                                         )
-                                    else:
-                                        existing["stock"] = _safe_int(existing.get("stock")) + int(stock_add)
-                                        existing["sell_price"] = round(sell_price, 2)
-                                        existing["category"] = final_category
-                                        existing["min_limit"] = int(min_limit)
-                                        if expiry.strip():
-                                            existing["expiry"] = expiry.strip()
-                                        if is_owner:
-                                            existing["buy_price"] = round(buy_price_in, 2)
-                                            existing["needs_cost_review"] = False
-                                        elif needs_review:
-                                            existing["needs_cost_review"] = True
+                                    elif existing is not None:
+                                        previous_stock = _safe_int(existing.get("stock"))
+                                        existing["stock"] = previous_stock + int(stock_add)
                                         if photo_b64:
                                             existing["image_b64"] = photo_b64
                                         status_msg = (
-                                            f"UPDATED {existing.get('id')} ({existing.get('name')}) · "
-                                            f"Category: {final_category} · Stock: {existing['stock']} · "
-                                            f"Photo: {'Updated' if photo_b64 else 'Kept'}"
+                                            f"RESTOCKED {existing.get('id')} ({existing.get('name')}) · "
+                                            f"Stock: {previous_stock} + {int(stock_add)} = {existing['stock']} · "
+                                            "Existing prices and product details were kept. Use Edit Existing SKU to change them."
                                         )
-                                    ok, msg = save_all_data(cur_data)
-                                    if ok:
-                                        st.session_state["stock_status_banner"] = ("success", status_msg)
-                                        _safe_rerun()
-                                    else:
-                                        err_txt = f"Product NOT saved: {msg}"
-                                        st.session_state["stock_status_banner"] = ("error", err_txt)
-                                        st.error(err_txt)
+                                    if not name_conflict:
+                                        ok, msg = save_all_data(cur_data)
+                                        if ok:
+                                            st.session_state["stock_status_banner"] = ("success", status_msg)
+                                            _safe_rerun()
+                                        else:
+                                            err_txt = f"Product NOT saved: {msg}"
+                                            st.session_state["stock_status_banner"] = ("error", err_txt)
+                                            st.error(err_txt)
+
+        if products:
+            with st.container(border=True):
+                st.subheader("✏️ Edit Existing SKU")
+                st.caption("Choose a product by SKU. Set Current Stock replaces the quantity; Add Restock Quantity increases it.")
+                edit_map = {f"{p.get('id')} — {p.get('name')}": str(p.get("id")) for p in products}
+                edit_label = st.selectbox("Product to edit", list(edit_map), key="edit_existing_sku_choice")
+                edit_id = edit_map[edit_label]
+                edit_product = next((p for p in products if str(p.get("id")) == edit_id), {})
+                stock_action = st.selectbox(
+                    "Stock operation",
+                    ["Keep Current Stock", "Set Current Stock", "Add Restock Quantity"],
+                    key=f"edit_stock_action_{edit_id}",
+                )
+                stock_default = max(0, _safe_int(edit_product.get("stock"))) if stock_action == "Set Current Stock" else 0
+                with st.form(f"edit_existing_sku_form_{edit_id}"):
+                    e1, e2 = st.columns(2)
+                    edit_name = e1.text_input("Product name", value=str(edit_product.get("name", "")), key=f"edit_name_{edit_id}")
+                    edit_brand = e2.text_input("Brand", value=str(edit_product.get("brand", "General")), key=f"edit_brand_{edit_id}")
+                    e3, e4 = st.columns(2)
+                    edit_category = e3.text_input("Category", value=str(edit_product.get("category", "General")), key=f"edit_category_{edit_id}")
+                    edit_unit = e4.text_input("Unit", value=str(edit_product.get("unit", "unit")), key=f"edit_unit_{edit_id}")
+                    e5, e6 = st.columns(2)
+                    edit_sell = e5.number_input("Selling price (₹)", min_value=0.0, value=max(0.0, _safe_float(edit_product.get("sell_price"))), step=1.0, key=f"edit_sell_{edit_id}")
+                    edit_buy = e6.number_input("Purchase price (₹) — Owner", min_value=0.0, value=max(0.0, _safe_float(edit_product.get("buy_price"))) if is_owner else 0.0, step=1.0, disabled=not is_owner, key=f"edit_buy_{edit_id}_{role}")
+                    stock_value = st.number_input("Quantity", min_value=0, value=stock_default, step=1, key=f"edit_stock_value_{edit_id}_{stock_action}")
+                    e9, e10 = st.columns(2)
+                    edit_min = e9.number_input("Low-stock limit", min_value=0, value=max(0, _safe_int(edit_product.get("min_limit"), 5)), step=1, key=f"edit_min_{edit_id}")
+                    edit_expiry = e10.text_input("Expiry (YYYY-MM-DD; blank if unknown)", value=str(edit_product.get("expiry", "")), key=f"edit_expiry_{edit_id}")
+                    edit_submit = st.form_submit_button("Save Product Changes", type="primary")
+                if edit_submit:
+                    clean_edit_name = edit_name.strip()
+                    if not clean_edit_name:
+                        st.error("Product name is required.")
+                    elif edit_expiry.strip() and _days_left(edit_expiry.strip()) is None:
+                        st.error("Enter a valid expiry date in YYYY-MM-DD format, or leave it blank.")
+                    elif not is_owner and edit_sell < 0:
+                        st.error("Selling price cannot be negative.")
+                    else:
+                        with shop_lock(shop_id):
+                            cur_data = _load_store()
+                            cur_shop = _get_shop_record(cur_data, shop_id)
+                            target = next((p for p in cur_shop.get("products", []) if str(p.get("id")) == edit_id), None) if cur_shop else None
+                            duplicate = next((p for p in cur_shop.get("products", []) if str(p.get("id")) != edit_id and str(p.get("name", "")).strip().casefold() == clean_edit_name.casefold()), None) if cur_shop else None
+                            if target is None:
+                                st.error("Product no longer exists. Refresh and try again.")
+                            elif duplicate:
+                                st.error(f"Another product already uses this name ({duplicate.get('id')}). Choose a distinct name or edit that SKU.")
+                            else:
+                                old_stock = _safe_int(target.get("stock"))
+                                target["name"] = clean_edit_name
+                                target["brand"] = edit_brand.strip() or "General"
+                                target["category"] = edit_category.strip() or "General"
+                                target["unit"] = edit_unit.strip() or "unit"
+                                target["sell_price"] = round(float(edit_sell), 2)
+                                if is_owner:
+                                    target["buy_price"] = round(float(edit_buy), 2)
+                                    target["needs_cost_review"] = False
+                                else:
+                                    target["needs_cost_review"] = True
+                                target["min_limit"] = int(edit_min)
+                                target["expiry"] = edit_expiry.strip()
+                                if stock_action == "Set Current Stock":
+                                    target["stock"] = int(stock_value)
+                                elif stock_action == "Add Restock Quantity":
+                                    target["stock"] = old_stock + int(stock_value)
+                                ok, msg = save_all_data(cur_data)
+                                if ok:
+                                    st.success(f"Updated {edit_id}. Stock: {old_stock} → {_safe_int(target.get('stock'))}.")
+                                    _safe_rerun()
+                                else:
+                                    st.error(f"Product update failed: {msg}")
 
         if products:
             with st.container(border=True):
@@ -1628,7 +1731,25 @@ def main() -> None:
     with tab5:
         st.subheader("📊 Reports & Business Records")
         st.caption("View your shop's sales here. You do not need to download a file to understand your business performance.")
+        report_period = st.selectbox("Report period", ["All Time", "Today", "Last 7 Days", "This Month", "Custom Dates"], key="reports_period")
+        report_start = None
+        report_end = date.today()
+        if report_period == "Today":
+            report_start = date.today()
+        elif report_period == "Last 7 Days":
+            report_start = date.today() - timedelta(days=6)
+        elif report_period == "This Month":
+            report_start = date.today().replace(day=1)
+        elif report_period == "Custom Dates":
+            d1, d2 = st.columns(2)
+            report_start = d1.date_input("From date", value=date.today() - timedelta(days=30), key="reports_from")
+            report_end = d2.date_input("To date", value=date.today(), key="reports_to")
+            if report_start > report_end:
+                st.error("The start date must be on or before the end date.")
+                report_start = report_end
         completed_bills = [b for b in bills if str(b.get("status", "PAID")).upper() not in {"VOID", "CANCELLED"}]
+        if report_start is not None:
+            completed_bills = [b for b in completed_bills if report_start.isoformat() <= str(b.get("timestamp", ""))[:10] <= report_end.isoformat()]
         total_sales = sum(max(0.0, _safe_float(b.get("total")) - _safe_float(b.get("refund_total"))) for b in completed_bills)
         total_bills = len(completed_bills)
         average_bill = total_sales / total_bills if total_bills else 0.0
@@ -1648,7 +1769,8 @@ def main() -> None:
                 "Status": b.get("status", "PAID"),
             }
             if is_owner:
-                row["Profit"] = format_currency(_safe_float(b.get("profit")))
+                row["Profit (known costs)"] = format_currency(_safe_float(b.get("profit")) - _safe_float(b.get("profit_refund")))
+                row["Cost Review"] = "Pending" if _bill_cost_review_pending(b) else "Complete"
             report_rows.append(row)
         if report_rows:
             st.markdown("**Recent completed sales**")

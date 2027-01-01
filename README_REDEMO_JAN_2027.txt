@@ -1,51 +1,40 @@
 SMARTSHOP MANAGER v2 — CONSOLIDATED RE-DEMO NOTES
 
-FEATURES RETAINED
+FEATURES
 1. Owner and Worker sign-in with shop-scoped records.
-2. Product catalogue with sample Indian retail products and product image URLs. Sample prices and quantities are editable demonstration values.
-3. Dashboard for sales, low stock and expiry information.
-4. POS billing, held bills, payment modes, stock deduction and bill history.
-5. PDF receipt download and browser print dialog. The browser controls printer selection; silent printing is not guaranteed.
-6. PDF sales report and genuine Excel workbook (.xlsx) with Sales Summary and Sold Items sheets; CSV export remains available.
+2. Editable Indian retail demo catalogue in sample_products.json.
+3. Dashboard with sales, stock and expiry information.
+4. POS billing with Cash, UPI and Split payment modes, held bills, editable cart quantities, item removal, completed sales and stock deduction.
+5. PDF receipt download. Print the downloaded PDF using the device PDF viewer; browser printer selection is controlled by the user.
+6. Sales reports with CSV, Excel (.xlsx) and PDF exports.
 7. Partial item returns, refund recording and stock restoration.
-8. Owner-created Worker IDs and password/PIN management, plus a WhatsApp invitation link with a pre-filled message. The owner reviews and sends the message; the app does not claim automatic delivery.
-9. Product photo upload and promotional poster generation. Sample products include remote photo URLs and a separate editable sample_products.json catalogue.
-10. JSON backup and restore as optional manual tools.
+8. Owner-created worker accounts and a WhatsApp/email invitation links. The owner reviews and sends the message in WhatsApp or their email app; automatic delivery is not implemented.
+9. Product photo upload and Pillow-based poster generation with three colour themes.
+10. JSON backup and restore.
+11. Existing SKU editing with explicit stock replacement versus additive restock.
+12. Typo-tolerant product search and date-filtered reports.
+13. Bills containing products with unknown purchase costs are marked for Owner cost review; those products are excluded from known-cost profit calculations until reviewed.
 
 STORAGE DESIGN
-- The application keeps its existing Python + JSON data structure.
-- When Supabase credentials are configured, the JSON document is stored as JSONB in Supabase PostgreSQL. This survives Streamlit sleep/restart because the database is separate from the Streamlit process.
-- Completed bills use a database-side transaction that checks current stock, updates stock and sold quantities, and appends the bill together. Concurrent sales are serialized by a database row lock.
-- Other whole-document edits use revision checking. If another session saved first, the stale save is rejected and the user is asked to refresh/retry rather than silently overwriting newer data.
-- The signed-in view refreshes every 10 seconds to show changes saved from another device.
-- If Supabase credentials are absent, the app uses local JSON plus a local backup. This is a demo/local fallback only; hosted Streamlit local files are not guaranteed to persist across sleep/restart/redeployment.
-- If Supabase setup/connection fails during initial load or a normal save, the app switches to local JSON demo mode so the interface, product management and billing remain usable. A prominent warning states that cloud persistence is inactive and hosted local files may not survive restart. Do not treat this fallback as permanent storage.
-- If a cloud sale transaction fails after cloud mode was active, the sale is not silently retried in local mode because the database may have committed while the response was interrupted. The app reports that the sale was not confirmed; verify the latest bill list before retrying.
-- Follow SUPABASE_SETUP_GUIDE.txt and run supabase_setup.sql before claiming permanent hosted cloud storage.
+- The application retains the existing Python dictionary/JSON data structure.
+- With no Supabase credentials, it uses local JSON plus a backup file. This is suitable for local/demo use. Local files on Streamlit Community Cloud are not durable across instance replacement, restart or redeployment.
+- When SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are configured, the same JSON document is stored as JSONB in Supabase PostgreSQL. Completed sales use a database-side transaction and row lock; other edits use optimistic revision checks.
+- If cloud credentials are configured but cloud setup or connectivity fails, the operation fails visibly. The app does not silently switch to a separate local data copy. Remove both cloud settings deliberately to use local JSON mode.
+- The cloud design keeps one JSONB document for compatibility with the existing app. It is suitable for an academic demo and modest workflows, not a high-volume normalized enterprise POS.
 
-DEMO LOGIN
+DEMO LOGIN — FRESH DEMO SHOP ONLY
 Owner: demo_shop / owner123
 Worker: worker_1 / demo123
-Change demonstration credentials before real business use.
+These are public demo credentials, not production credentials. Existing shop data is not automatically reseeded or overwritten.
 
 KNOWN LIMITATIONS
-- Automatic SMS/email sending and WhatsApp Business API delivery are not implemented. WhatsApp invitation uses the owner's device/browser via a wa.me link; no fixed phone number or phone number is stored in source code. The worker's temporary password is intentionally not embedded in the message and should be shared separately.
-- The sample product photo references are remote URLs, not bundled third-party image files. Retailer hosts may block or change URLs; the app has a neutral category fallback. Shop-owned product photos can be uploaded through Product Management and stored with product data. The environment used to prepare this package could not retrieve/verify third-party photo binaries, so no unverified copies are claimed as bundled.
-- The current cloud design keeps one JSONB document for compatibility with the existing app. Sale transactions are protected, but other edits use optimistic revision checks and may ask the user to refresh/retry after a simultaneous update. A large, high-volume production POS should later move to normalized tables and per-shop authorization policies.
-- Local JSON mode on hosted Streamlit is not permanent storage. Configure Supabase for persistent hosted use.
-- Browser printing requires the user to select a printer or Save as PDF. The app cannot guarantee silent printing.
+- Automatic SMS/email and WhatsApp Business API delivery are not implemented.
+- Sample product photos are remote URL references, not bundled third-party photo files. Upload shop-owned photos for dependable use.
+- Native Streamlit layout is used without custom CSS/HTML. It is responsive within Streamlit's capabilities but does not provide fully separate native mobile and desktop applications.
+- Printing requires the user to open the downloaded PDF and choose a printer or Save as PDF.
+- Local JSON on Streamlit Community Cloud is not durable storage. Configure and verify Supabase for persistent hosted data.
 
 VERIFICATION STATUS
-- Python syntax compilation passed for all five Python modules. Local JSON save/load and one completed sale were exercised; bad Supabase configuration fallback was also exercised. Streamlit itself was not installed in the package-building environment, so a full UI run was not possible here.
-- A real Supabase project, deployed browser session, external image hosts and physical printer require separate live tests. Do not describe those as verified until tested.
+Local checks completed: Python syntax compilation; JSON catalogue parsing; demo authentication; existing demo-data preservation; local JSON save/load; completed sale stock deduction; invalid sale rejection; configured-cloud failure with no local fallback; typo/partial search; and poster PNG generation in all three themes.
 
-LOCAL VERIFICATION COMPLETED FOR THIS SOURCE PACKAGE
-- Python compilation passed for all five Python modules.
-- Local JSON save/load and one completed sale were exercised; stock decreased from 16 to 15 as expected.
-- Invalid/unavailable Supabase configuration triggered local demo fallback and a storage warning instead of stopping the app.
-- The editable sample catalogue loads 15 product records from sample_products.json.
-
-NOT LIVE-VERIFIED
-- The SQL functions have not been executed against the user's own Supabase project.
-- A live Streamlit Cloud deployment, live image-host access, and a physical printer were not tested from this environment.
-- Before external evaluation, run the Supabase SQL setup, configure Secrets, and perform the two-browser sale test described in SUPABASE_SETUP_GUIDE.txt.
+Not live-verified: full Streamlit browser workflow, actual Supabase SQL execution and multi-browser concurrency, Streamlit Cloud deployment, third-party image hosts, WhatsApp send action and physical printer. These require tests in the user's actual environment.

@@ -128,7 +128,7 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
             "items": [
                 {
                     "id": "P101",
-                    "name": "Sunlite Oil 1L",
+                    "name": "Sunlite Refined Sunflower Oil 1L",
                     "qty": 2,
                     "sell_price": 135.0,
                     "buy_price": 110.0,
@@ -168,7 +168,7 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
             "items": [
                 {
                     "id": "P101",
-                    "name": "Sunlite Oil 1L",
+                    "name": "Sunlite Refined Sunflower Oil 1L",
                     "qty": 1,
                     "sell_price": 135.0,
                     "buy_price": 110.0,
@@ -209,7 +209,7 @@ def _build_demo_record() -> Dict[str, Any]:
                 "items": [
                     {
                         "id": "P101",
-                        "name": "Sunlite Oil 1L",
+                        "name": "Sunlite Refined Sunflower Oil 1L",
                         "qty": 2,
                         "sell_price": 135.0,
                         "buy_price": 110.0,
@@ -237,40 +237,14 @@ def ensure_demo_shop(data: Dict[str, Any]) -> Dict[str, Any]:
         users["demo_shop"] = rec
         return data
 
+    # Existing demo records may contain user-edited data. Never silently seed
+    # additional products, bills, or default passwords into an existing record.
     existing.setdefault("shop_id", "demo_shop")
     existing.setdefault("shop_name", "Chandralekha General Store")
     existing.setdefault("contact", "Hosapete, Karnataka")
-    existing.setdefault("owner_password", hash_secret("owner123"))
-    existing.setdefault("user_password", hash_secret("demo123"))
-    existing.setdefault("password", hash_secret("demo123"))
-    existing.setdefault(
-        "workers",
-        {
-            "worker_1": {
-                "label": "Counter Staff 1",
-                "pin_hash": hash_secret("demo123"),
-                "active": True,
-            }
-        },
-    )
-
-    if not existing.get("products"):
-        existing["products"] = _seed_demo_products()
-    else:
-        current_products = {
-            str(p.get("id")): p for p in existing.get("products", []) if isinstance(p, dict)
-        }
-        for sample_product in _seed_demo_products():
-            sample_id = str(sample_product.get("id"))
-            if sample_id not in current_products:
-                existing["products"].append(sample_product)
-            elif not current_products[sample_id].get("image_url") and sample_product.get("image_url"):
-                # Backfill only the catalogue photo; preserve the shop's edited name, price and stock.
-                current_products[sample_id]["image_url"] = sample_product["image_url"]
-
-    if not existing.get("bills"):
-        existing["bills"] = _seed_demo_bills()
-
+    existing.setdefault("workers", {})
+    existing.setdefault("products", [])
+    existing.setdefault("bills", [])
     existing.setdefault("holds", [])
     existing.setdefault("returns", [])
     existing.setdefault("promos", [])
@@ -333,11 +307,13 @@ def authenticate_shop_session(
 
         return False, "Invalid Worker password or PIN.", None, None
 
-    fallback_hash = str(
-        rec.get("user_password") or rec.get("password") or ""
-    )
+    # A legacy shared worker password is accepted only when the shop has no
+    # individual worker records. Once worker accounts exist, an unknown ID must
+    # not inherit a shared password and impersonate another staff account.
+    if isinstance(workers, dict) and workers:
+        return False, f"Worker ID '{wid}' was not found or is inactive.", None, None
 
+    fallback_hash = str(rec.get("user_password") or rec.get("password") or "")
     if _verify_secret(secret, fallback_hash):
         return True, "Signed in as Worker.", sid, wid
-
     return False, "Invalid Worker credentials.", None, None
