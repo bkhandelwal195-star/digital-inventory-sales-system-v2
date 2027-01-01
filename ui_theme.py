@@ -1,4 +1,5 @@
 import io
+import math
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
@@ -6,8 +7,9 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 def format_currency(amount: float) -> str:
     try:
-        return f"₹{float(amount):,.2f}"
-    except (TypeError, ValueError):
+        value = float(amount)
+        return f"₹{value:,.2f}" if math.isfinite(value) else "₹0.00"
+    except (TypeError, ValueError, OverflowError):
         return "₹0.00"
 
 
@@ -77,6 +79,7 @@ def decode_valid_image_bytes(
 ) -> Optional[bytes]:
     if not raw:
         return None
+    max_side = max(64, int(max_side))
 
     try:
         with Image.open(io.BytesIO(raw)) as image:

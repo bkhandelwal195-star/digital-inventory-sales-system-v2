@@ -1,0 +1,24 @@
+SMARTSHOP MANAGER v2 — ONLY REMAINING IMPROVEMENTS / SETUP
+
+FIXED IN THIS PACKAGE
+[Added] Owner can create a worker and prepare a WhatsApp invitation using the worker's number entered at runtime. The owner reviews and presses Send. No phone number is hardcoded or stored in the worker record.
+[Added] Invitation text does not include the temporary password/PIN. Share that separately through a trusted channel.
+[Added] If WhatsApp cannot open or no number is entered, worker account creation still works and the invitation text remains visible for copying.
+[Added] streamlit-autorefresh is optional at runtime. If the add-on is unavailable, the main app still starts and can be refreshed manually.
+[Added] If Supabase setup/connection fails during initial load or ordinary save, the app continues in local demo mode with a visible warning instead of stopping.
+[Added] Editable sample product data is separated into sample_products.json (15 demo items). If that file is absent, the app has an embedded minimal fallback.
+[Added] Product image URLs are treated as optional; image failures do not block inventory or billing.
+
+SETUP / TEST STILL REQUIRED
+[Setup] For persistent hosted data, run supabase_setup.sql and add SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY in Streamlit Community Cloud Secrets. Never put the service key in GitHub.
+[Test] Test cloud persistence by adding a product, restarting/reopening the app, and confirming the product remains.
+[Test] Test two browser sessions selling the last available stock. Only valid sales should succeed.
+[Test] Test WhatsApp invitation on a phone. The app opens a pre-filled WhatsApp message; the owner must press Send. This is not automatic API delivery.
+[Test] Test phone and desktop layouts on actual devices.
+[Test] Test remote product image loading in the deployed environment.
+
+PHOTO NOTE
+The sample_products.json file contains 15 product records and remote product-photo URLs. Third-party image binaries could not be retrieved and verified in the package-building environment, so this ZIP does not claim to contain bundled retailer product-photo files. If a retailer host blocks a URL, a neutral category tile is shown. Upload shop-owned product photos through Product Management to store them with the product record.
+
+IMPORTANT FALLBACK LIMIT
+Local JSON mode keeps the app usable for a demo, but Streamlit Community Cloud local files are not guaranteed to survive sleep/restart/redeployment. Supabase setup is required for persistent hosted storage. If a cloud sale request times out after cloud mode was active, the app does not replay it locally because the cloud transaction may already have committed; verify the bill list before retrying.

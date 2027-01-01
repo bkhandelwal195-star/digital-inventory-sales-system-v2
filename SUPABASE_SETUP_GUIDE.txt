@@ -1,0 +1,52 @@
+SMARTSHOP MANAGER v2 — CLOUD STORAGE SETUP
+
+WHAT THIS DOES
+- Keeps the application's existing Python + JSON data structure.
+- Stores the complete shop data as JSONB in Supabase PostgreSQL.
+- Saves cloud data independently of Streamlit's sleep/restart cycle.
+- Uses a database transaction for completed bills: current stock is checked, stock is deducted, sold quantities are updated, and the bill is appended together.
+- Uses revision checking for other whole-document edits. An outdated save is rejected instead of overwriting newer data.
+- Refreshes the signed-in view every 10 seconds so updates from another device become visible without manual reload.
+- Keeps local JSON file storage available when cloud credentials are not configured or cloud setup fails during initial load/ordinary save. The app displays a warning and continues in demo/local mode.
+
+SETUP
+1. Create a Supabase project at https://supabase.com/.
+2. Open Supabase Dashboard -> SQL Editor -> New query.
+3. Copy and run the complete supabase_setup.sql file. It creates/updates the JSONB state table and the two protected database functions.
+4. In Supabase Project Settings -> API, copy the Project URL and the server-side service_role (or secret) key.
+5. Open Streamlit Community Cloud -> your SmartShop app -> Settings -> Secrets. Add:
+
+SUPABASE_URL = "https://YOUR-PROJECT-REF.supabase.co"
+SUPABASE_SERVICE_ROLE_KEY = "YOUR-SERVER-ONLY-SECRET-KEY"
+
+6. Save secrets and reboot/redeploy the Streamlit app. The Supabase client and Streamlit auto-refresh dependency are included in requirements.txt.
+7. Open the app, sign in, create a test product and complete a test bill. Refresh/reopen the app and confirm the bill and reduced stock remain.
+8. For a multi-user test, open the same shop in two separate browser sessions. Try selling the last available units from both. The database transaction must allow only sales that fit the latest stock; it must never produce negative stock or lose a successful sale.
+
+IMPORTANT STORAGE BEHAVIOUR
+- When both Supabase secrets are present, the app tries Supabase. If cloud setup/connection fails during initial load or a normal save, the app switches to local JSON demo mode and displays a prominent warning. This keeps the main interface usable but hosted local data may be lost after a restart. Do not use this mode for real shop data.
+- If a cloud sale transaction fails after cloud mode was active, the app does not silently retry the sale locally because the cloud transaction may have committed even if its response was lost. Check the latest bill list before retrying.
+- When Supabase secrets are not configured, or cloud setup fails, the app uses local JSON and a local backup file. This mode is useful for local/demo execution, but Streamlit Community Cloud local files are not guaranteed to survive sleep, restart, redeployment or instance replacement. It is not the permanent hosted mode.
+- JSON download/restore is an optional manual backup feature, not the normal way to keep daily business data.
+- The database stores the existing shop structure in one JSONB document. This avoids a large rewrite of the current app. A row lock serializes completed-sale transactions. Other edits use revision checking and ask the user to refresh/retry if another session changed the data.
+- This is suitable for a small academic demonstration and modest shop workflow, not a high-volume enterprise POS. The whole JSON document is still read/written for many non-sale edits, so very large datasets or many simultaneous users would justify a later relational-table migration.
+
+SECURITY
+- Never paste the service_role/secret key into GitHub, source code, screenshots, reports or chat.
+- Put it only in Streamlit server-side Secrets.
+- Do not add public/anon policies to the SmartShop state table. The SQL file revokes public execution of the storage functions and grants them to service_role.
+- Demo credentials are for demonstration only. Change them before any real business use.
+
+REDIS
+Redis is not required for this version. PostgreSQL transactions and row locking handle the important stock/billing consistency problem without adding another service to deploy or explain.
+
+OPTIONAL WHATSAPP INVITATION
+- Owner creates a worker and may enter that worker's WhatsApp number. The app opens a wa.me link with a pre-filled invitation; the owner reviews and presses Send.
+- The number is used only in the current session to construct the link and is not written into the source code or worker record. No WhatsApp API key is required for this manual-send flow.
+- The temporary password/PIN is deliberately excluded from the WhatsApp message and should be shared privately through a separate trusted channel.
+- If no phone number is entered or WhatsApp cannot open, the worker account remains created and the invitation text can be copied from the preview.
+
+OPTIONAL ADD-ONS
+- Automatic refresh is an optional add-on. If it cannot import or run, the main app still starts; use browser refresh to see updates from other users.
+- Product image URLs are optional. If an image host is unavailable, inventory and billing continue and a neutral fallback tile is shown.
+- sample_products.json contains editable demo product details and image URL references. It is not required for a shop's already-saved inventory; an embedded minimal sample fallback is provided if the file is missing.
