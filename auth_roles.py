@@ -30,10 +30,7 @@ def hash_secret(secret: str) -> str:
         salt,
         _PBKDF2_ITERATIONS,
     )
-    return (
-        f"{_HASH_PREFIX}${_PBKDF2_ITERATIONS}"
-        f"${salt.hex()}${digest.hex()}"
-    )
+    return f"{_HASH_PREFIX}${_PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
 
 
 def _verify_secret(plain: str, stored: str) -> bool:
@@ -63,20 +60,22 @@ def _verify_secret(plain: str, stored: str) -> bool:
                 iterations,
             )
             return hmac.compare_digest(actual, expected)
+
         except (ValueError, TypeError):
             return False
 
-    # Compatibility with passwords saved by the older version.
+    # Support passwords saved by the older version.
     if re.fullmatch(r"[0-9a-fA-F]{64}", saved):
         old_hash = hashlib.sha256(value.encode("utf-8")).hexdigest()
         return hmac.compare_digest(old_hash.lower(), saved.lower())
 
-    # Compatibility with older plain-text records.
+    # Support older plain-text records.
     return hmac.compare_digest(value, saved)
 
 
 def _seed_demo_products() -> List[Dict[str, Any]]:
     today = date.today()
+
     return [
         {
             "id": "P101",
@@ -125,6 +124,7 @@ def _seed_demo_products() -> List[Dict[str, Any]]:
 
 def _seed_demo_bills() -> List[Dict[str, Any]]:
     now = datetime.now()
+
     return [
         {
             "bill_id": "B1001",
@@ -191,6 +191,7 @@ def _seed_demo_bills() -> List[Dict[str, Any]]:
 
 def _build_demo_record() -> Dict[str, Any]:
     now_iso = datetime.now().isoformat(timespec="seconds")
+
     return {
         "shop_id": "demo_shop",
         "shop_name": "Chandralekha General Store",
@@ -301,7 +302,9 @@ def authenticate_shop_session(
     if not isinstance(rec, dict):
         return False, f"Workspace '{sid}' not found.", None, None
 
-    if role == "owner":
+    role_key = str(role or "").strip().lower()
+
+    if role_key == "owner":
         owner_hash = str(rec.get("owner_password") or "")
 
         if not _verify_secret(secret, owner_hash):
@@ -309,8 +312,9 @@ def authenticate_shop_session(
 
         return True, "Signed in as Owner.", sid, None
 
-    if role != "worker":
-        return False, "Invalid login role.", None, None
+    # Existing app uses "user" for worker accounts.
+    if role_key not in ("worker", "user"):
+        return False, "Invalid account type.", None, None
 
     wid = normalize_worker_id(worker_id_raw)
     workers = rec.get("workers") or {}
@@ -323,7 +327,7 @@ def authenticate_shop_session(
         if _verify_secret(secret, str(w_rec.get("pin_hash") or "")):
             return True, "Signed in as Worker.", sid, wid
 
-        return False, "Invalid Worker PIN.", None, None
+        return False, "Invalid Worker password or PIN.", None, None
 
     fallback_hash = str(
         rec.get("user_password") or rec.get("password") or ""
