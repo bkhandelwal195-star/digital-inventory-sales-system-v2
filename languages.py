@@ -22,12 +22,43 @@ _TEXT: Dict[str, Dict[str, str]] = {
         "tab_counter": "Owner Counter",
         "tab_billing": "POS Billing Desk",
         "tab_shelves": "Stockroom & Shelves",
-        "tab_promo": "AI Promo Studio",
+        "tab_promo": "Promo Studio",
         "rev": "Total Revenue",
         "prof": "Gross Profit",
-        "saved": "Expiry Guard Value",
+        "saved": "Expiry Protection Value",
         "low": "Low Stock Alerts",
+        "dashboard": "Dashboard",
+        "inventory": "Inventory",
+        "billing": "Billing",
+        "reports": "Reports",
+        "products": "Products",
+        "search": "Search products",
+        "add_product": "Add Product",
+        "edit_product": "Edit Product",
+        "delete_product": "Delete Product",
+        "stock": "Stock",
+        "price": "Selling Price",
+        "expiry": "Expiry Date",
+        "customer": "Customer",
+        "payment": "Payment Method",
+        "cash": "Cash",
+        "upi": "UPI",
+        "split": "Split Payment",
+        "total": "Total",
+        "complete_bill": "Complete Bill",
+        "hold_bill": "Hold Bill",
+        "download": "Download",
+        "no_photo": "Product photo not added",
+        "low_stock": "Low Stock",
+        "out_of_stock": "Out of Stock",
+        "expiring": "Expiring Soon",
+        "expired": "Expired",
+        "in_stock": "In Stock",
+        "save": "Save",
+        "cancel": "Cancel",
+        "refresh": "Refresh",
     },
+
     "kn": {
         "title": "ಸ್ಮಾರ್ಟ್‌ಶಾಪ್ ದಾಸ್ತಾನು ಮತ್ತು ಮಾರಾಟ ನಿರ್ವಹಣೆ",
         "subtitle": "ಸುಲಭ ಬಿಲ್ಲಿಂಗ್, ಲೈವ್ ಸ್ಟಾಕ್, ಅವಧಿ ಎಚ್ಚರಿಕೆ ಮತ್ತು ಲಾಭ ವಿಶ್ಲೇಷಣೆ",
@@ -45,8 +76,39 @@ _TEXT: Dict[str, Dict[str, str]] = {
         "rev": "ಒಟ್ಟು ಆದಾಯ",
         "prof": "ಒಟ್ಟು ಲಾಭ",
         "saved": "ಅವಧಿ ರಕ್ಷಣಾ ಮೌಲ್ಯ",
-        "low": "ಕಡಿಮೆ ಸ್ಟಾಕ್",
+        "low": "ಕಡಿಮೆ ಸ್ಟಾಕ್ ಎಚ್ಚರಿಕೆ",
+        "dashboard": "ಡ್ಯಾಶ್‌ಬೋರ್ಡ್",
+        "inventory": "ದಾಸ್ತಾನು",
+        "billing": "ಬಿಲ್ಲಿಂಗ್",
+        "reports": "ವರದಿಗಳು",
+        "products": "ಉತ್ಪನ್ನಗಳು",
+        "search": "ಉತ್ಪನ್ನಗಳನ್ನು ಹುಡುಕಿ",
+        "add_product": "ಉತ್ಪನ್ನ ಸೇರಿಸಿ",
+        "edit_product": "ಉತ್ಪನ್ನ ಸಂಪಾದಿಸಿ",
+        "delete_product": "ಉತ್ಪನ್ನ ಅಳಿಸಿ",
+        "stock": "ಸ್ಟಾಕ್",
+        "price": "ಮಾರಾಟದ ಬೆಲೆ",
+        "expiry": "ಅವಧಿ ದಿನಾಂಕ",
+        "customer": "ಗ್ರಾಹಕರು",
+        "payment": "ಪಾವತಿ ವಿಧಾನ",
+        "cash": "ನಗದು",
+        "upi": "UPI",
+        "split": "ವಿಭಜಿತ ಪಾವತಿ",
+        "total": "ಒಟ್ಟು",
+        "complete_bill": "ಬಿಲ್ ಪೂರ್ಣಗೊಳಿಸಿ",
+        "hold_bill": "ಬಿಲ್ ಕಾಯ್ದಿರಿಸಿ",
+        "download": "ಡೌನ್‌ಲೋಡ್",
+        "no_photo": "ಉತ್ಪನ್ನದ ಫೋಟೋ ಸೇರಿಸಲಾಗಿಲ್ಲ",
+        "low_stock": "ಕಡಿಮೆ ಸ್ಟಾಕ್",
+        "out_of_stock": "ಸ್ಟಾಕ್ ಇಲ್ಲ",
+        "expiring": "ಅವಧಿ ಮುಗಿಯಲಿದೆ",
+        "expired": "ಅವಧಿ ಮುಗಿದಿದೆ",
+        "in_stock": "ಸ್ಟಾಕ್ ಲಭ್ಯವಿದೆ",
+        "save": "ಉಳಿಸಿ",
+        "cancel": "ರದ್ದುಮಾಡಿ",
+        "refresh": "ಮರುಲೋಡ್",
     },
+
     "hi": {
         "title": "स्मार्टशॉप इन्वेंटरी और सेल्स मैनेजर",
         "subtitle": "आसान बिलिंग, लाइव स्टॉक, एक्सपायरी अलर्ट और प्रॉफिट एनालिटिक्स",
@@ -65,10 +127,53 @@ _TEXT: Dict[str, Dict[str, str]] = {
         "prof": "कुल मुनाफा",
         "saved": "एक्सपायरी सुरक्षा मूल्य",
         "low": "कम स्टॉक अलर्ट",
+        "dashboard": "डैशबोर्ड",
+        "inventory": "इन्वेंटरी",
+        "billing": "बिलिंग",
+        "reports": "रिपोर्ट",
+        "products": "प्रोडक्ट",
+        "search": "प्रोडक्ट खोजें",
+        "add_product": "प्रोडक्ट जोड़ें",
+        "edit_product": "प्रोडक्ट संपादित करें",
+        "delete_product": "प्रोडक्ट हटाएं",
+        "stock": "स्टॉक",
+        "price": "बिक्री मूल्य",
+        "expiry": "एक्सपायरी तारीख",
+        "customer": "ग्राहक",
+        "payment": "भुगतान का तरीका",
+        "cash": "नकद",
+        "upi": "UPI",
+        "split": "विभाजित भुगतान",
+        "total": "कुल",
+        "complete_bill": "बिल पूरा करें",
+        "hold_bill": "बिल रोकें",
+        "download": "डाउनलोड",
+        "no_photo": "प्रोडक्ट की फोटो नहीं जोड़ी गई",
+        "low_stock": "कम स्टॉक",
+        "out_of_stock": "स्टॉक खत्म",
+        "expiring": "जल्द एक्सपायर होगा",
+        "expired": "एक्सपायर हो चुका",
+        "in_stock": "स्टॉक उपलब्ध",
+        "save": "सेव करें",
+        "cancel": "रद्द करें",
+        "refresh": "रिफ्रेश करें",
     },
 }
 
 
 def get_text(lang: str, key: str) -> str:
-    pack = _TEXT.get(lang) or _TEXT["en"]
-    return pack.get(key) or _TEXT["en"].get(key, key)
+    """
+    Return translated text.
+    Falls back to English when a language or translation is unavailable.
+    """
+    language = (lang or "en").strip().lower()
+
+    if language not in SUPPORTED_LANGUAGES:
+        language = "en"
+
+    selected = _TEXT.get(language, _TEXT["en"])
+
+    if key in selected:
+        return selected[key]
+
+    return _TEXT["en"].get(key, key)
