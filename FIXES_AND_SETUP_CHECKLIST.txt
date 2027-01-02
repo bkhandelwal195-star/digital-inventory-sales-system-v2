@@ -11,7 +11,7 @@ IMPLEMENTED IN THIS PACKAGE
 [Done] Excel Sold Items sheet subtracts returned quantities from net item quantities.
 [Done] Reports period selector supports All Time, Today, Last 7 Days, This Month and Custom Dates.
 [Done] Poster displays supplied category illustrations with an explicit illustration label and wraps long product names.
-[Done] Receipt printing no longer uses custom HTML/JavaScript; users print the downloaded PDF from their PDF viewer.
+[Done] POS receipt and filtered sales report include browser Print buttons. The browser print dialog is opened from an embedded print-ready document; PDF downloads remain available.
 [Done] Cloud storage fails closed when Supabase is configured but unavailable; it does not silently write a second local copy.
 [Done] Local JSON mode remains available when both Supabase settings are absent.
 [Done] Existing demo shop data is no longer automatically repopulated with missing sample products or default passwords.

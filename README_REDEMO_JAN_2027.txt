@@ -5,7 +5,7 @@ FEATURES
 2. Editable Indian retail demo catalogue in sample_products.json.
 3. Dashboard with sales, stock and expiry information.
 4. POS billing with Cash, UPI and Split payment modes, held bills, editable cart quantities, item removal, completed sales and stock deduction.
-5. PDF receipt download. Print the downloaded PDF using the device PDF viewer; browser printer selection is controlled by the user.
+5. PDF receipt download plus a direct Print button in POS billing. The button opens the browser print dialog; the user chooses a printer or Save as PDF.
 6. Sales reports with CSV, Excel (.xlsx) and PDF exports.
 7. Partial item returns, refund recording and stock restoration.
 8. Owner-created worker accounts and a WhatsApp/email invitation links. The owner reviews and sends the message in WhatsApp or their email app; automatic delivery is not implemented.
@@ -31,7 +31,7 @@ KNOWN LIMITATIONS
 - Automatic SMS/email and WhatsApp Business API delivery are not implemented.
 - Sample product photos are remote URL references, not bundled third-party photo files. Upload shop-owned photos for dependable use.
 - Native Streamlit layout is used without custom CSS/HTML. It is responsive within Streamlit's capabilities but does not provide fully separate native mobile and desktop applications.
-- Printing requires the user to open the downloaded PDF and choose a printer or Save as PDF.
+- POS receipt and filtered sales report can be sent directly to the browser print dialog. PDF downloads are still available. Silent printing is not supported by normal browsers; the user must confirm the printer in the print dialog.
 - Local JSON on Streamlit Community Cloud is not durable storage. Configure and verify Supabase for persistent hosted data.
 
 VERIFICATION STATUS

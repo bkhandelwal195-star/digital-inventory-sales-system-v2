@@ -5,7 +5,7 @@
 ## Features
 - Shop-based Owner and Worker sign-in with role restrictions.
 - Product catalogue, stock management, expiry and low-stock alerts.
-- POS billing with Cash, UPI and Split payment modes, held bills, editable cart quantities, item removal and PDF receipts.
+- POS billing with Cash, UPI and Split payment modes, held bills, editable cart quantities, item removal, PDF receipts and a browser Print button.
 - Sales history, item returns/refunds, CSV, Excel and PDF reports.
 - Purchase-cost review flags prevent unknown worker-entered costs from being presented as confirmed profit.
 - Product photo upload and Pillow-based promotional poster generation.
@@ -51,7 +51,7 @@ These are public demonstration credentials and are not suitable for real busines
 - Supabase stores the current app data structure as one JSONB document. Completed sales use a database transaction and row lock; other edits use optimistic revision checks. This is not a normalized high-volume POS database.
 - WhatsApp and email invitations are prepared for the owner to review and send; automatic delivery is not implemented.
 - Product image URLs are remote references; this repository does not bundle verified third-party product photographs. Users can upload shop-owned product photos.
-- Printing is performed from the downloaded PDF using the device's PDF viewer.
+- POS receipts and filtered sales reports include a Print button that opens the browser's print dialog. PDF downloads remain available as an alternative.
 
 ## Verification
 See `README_REDEMO_JAN_2027.txt` for the checks performed and the items requiring live deployment verification.

@@ -2,6 +2,7 @@ import base64
 import csv
 import io
 import json
+from html import escape as html_escape
 import math
 import re
 import urllib.request
@@ -478,6 +479,75 @@ def _render_quick_help() -> None:
             "3. **Stockroom:** Add/restock SKUs, type custom categories, attach photos afterward, and see live add/update status.\n"
             "4. **Backup:** Download JSON regularly and keep a copy outside the app; cloud-local files may reset."
         )
+
+
+def _printable_document(title: str, body: str, page_size: str = "A4") -> str:
+    """Build a self-contained browser-print document for the embedded print panel."""
+    safe_title = html_escape(str(title))
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{safe_title}</title>
+<style>
+*{{box-sizing:border-box}} body{{font-family:Arial,sans-serif;color:#17212b;margin:0;padding:14px;background:#fff}}
+.toolbar{{display:flex;justify-content:flex-end;margin-bottom:12px}} button{{border:0;border-radius:7px;padding:10px 16px;background:#183b56;color:white;font-weight:700;font-size:14px;cursor:pointer}}
+.paper{{max-width:980px;margin:0 auto}} h1{{font-size:22px;margin:0 0 6px}} .muted{{color:#52616d;font-size:12px;margin-bottom:14px}}
+table{{border-collapse:collapse;width:100%;font-size:12px}} th,td{{border:1px solid #cbd5df;padding:7px;text-align:left;vertical-align:top}} th{{background:#183b56;color:white}}
+.total{{font-size:17px;font-weight:700;margin-top:14px;text-align:right}}
+@media print{{@page{{size:{page_size};margin:12mm}} body{{padding:0}} .toolbar{{display:none!important}} .paper{{max-width:none}} table{{page-break-inside:auto}} tr{{page-break-inside:avoid;page-break-after:auto}} thead{{display:table-header-group}}}}
+</style></head><body><div class="toolbar"><button type="button" onclick="window.print()">🖨️ Print</button></div><main class="paper">{body}</main></body></html>"""
+
+
+def _receipt_print_html(shop_name: str, contact: str, bill: Dict[str, Any]) -> str:
+    rows = []
+    for item in bill.get("items", []) if isinstance(bill.get("items", []), list) else []:
+        qty = _safe_int(item.get("qty"))
+        rate = _safe_float(item.get("sell_price"))
+        rows.append(
+            "<tr><td>" + html_escape(str(item.get("name", "Product"))) + "</td>"
+            + f"<td>{qty}</td><td>₹{rate:.2f}</td><td>₹{qty * rate:.2f}</td></tr>"
+        )
+    body = (
+        f"<h1>{html_escape(str(shop_name))}</h1>"
+        + (f"<div class='muted'>{html_escape(str(contact))}</div>" if contact else "")
+        + f"<p><b>Bill:</b> {html_escape(str(bill.get('bill_id', '')))} &nbsp; <b>Date:</b> {html_escape(str(bill.get('timestamp', '')))}</p>"
+        + f"<p><b>Customer:</b> {html_escape(str(bill.get('customer', 'Walk-in')))} &nbsp; <b>Payment:</b> {html_escape(str(bill.get('payment_mode', 'Cash')))}</p>"
+        + "<table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>"
+        + "".join(rows) + "</tbody></table>"
+        + f"<div class='total'>Total: ₹{_safe_float(bill.get('total')):.2f}</div>"
+        + "<p style='text-align:center;margin-top:28px'>Thank you! Visit again.</p>"
+    )
+    return _printable_document("Customer Receipt", body, "A5")
+
+
+def _sales_report_print_html(bills: List[Dict[str, Any]], is_owner: bool, shop_name: str, period: str) -> str:
+    valid = [b for b in bills if str(b.get("status", "PAID")).upper() not in {"VOID", "CANCELLED"}]
+    net_sales = sum(max(0.0, _safe_float(b.get("total")) - _safe_float(b.get("refund_total"))) for b in valid)
+    headers = ["Bill Number", "Date & Time", "Customer", "Payment", "Net Amount", "Status"]
+    if is_owner:
+        headers += ["Profit (known costs)", "Cost Review"]
+    head = "".join(f"<th>{html_escape(h)}</th>" for h in headers)
+    rows = []
+    for bill in sorted(valid, key=lambda x: str(x.get("timestamp", "")), reverse=True):
+        cells = [
+            str(bill.get("bill_id", "")), str(bill.get("timestamp", "")),
+            str(bill.get("customer") or "Walk-in Customer"), str(bill.get("payment_mode", "Cash")),
+            f"₹{max(0.0, _safe_float(bill.get('total')) - _safe_float(bill.get('refund_total'))):.2f}",
+            str(bill.get("status", "PAID")),
+        ]
+        if is_owner:
+            cells += [
+                f"₹{_safe_float(bill.get('profit')) - _safe_float(bill.get('profit_refund')):.2f}",
+                "Pending" if _bill_cost_review_pending(bill) else "Complete",
+            ]
+        rows.append("<tr>" + "".join(f"<td>{html_escape(value)}</td>" for value in cells) + "</tr>")
+    body = (
+        f"<h1>{html_escape(str(shop_name))} — Sales Report</h1>"
+        + f"<div class='muted'>Period: {html_escape(str(period))} | Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} | Completed bills: {len(valid)}</div>"
+        + f"<div class='total' style='text-align:left;margin:0 0 12px'>Recorded net sales: ₹{net_sales:.2f} &nbsp; | &nbsp; Average bill: ₹{(net_sales / len(valid) if valid else 0.0):.2f}</div>"
+        + "<table><thead><tr>" + head + "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        + "<p class='muted'>Completed bills only; amounts are net of recorded refunds. Worker reports do not include owner-only profit details.</p>"
+    )
+    return _printable_document("Sales Report", body, "A4 landscape")
 
 
 def _render_receipt_card(shop_name: str, contact: str, lb: Dict[str, Any]) -> None:
@@ -1220,7 +1290,11 @@ def main() -> None:
                 mime="application/pdf",
                 key="pos_download_receipt_pdf",
             )
-            st.info("To print this receipt, open the downloaded PDF and use your PDF viewer's Print command (Ctrl+P on a computer). Select a connected printer or Save as PDF.")
+            st.components.v1.html(
+                _receipt_print_html(str(shop_rec.get("shop_name", shop_id)), str(shop_rec.get("contact", "")), last_bill),
+                height=78, scrolling=False,
+            )
+            st.caption("The Print button opens your browser's print dialog. Choose a connected printer or Save as PDF.")
 
         if holds:
             st.subheader("🗂️ Held Pre-Orders")
@@ -1777,6 +1851,16 @@ def main() -> None:
             st.dataframe(report_rows, use_container_width=True, hide_index=True)
         else:
             st.info("No completed sales yet. Once a bill is completed, it will appear here automatically.")
+
+        st.markdown("**Print this report**")
+        st.components.v1.html(
+            _sales_report_print_html(
+                completed_bills, is_owner=is_owner,
+                shop_name=str(shop_rec.get("shop_name", shop_id)),
+                period=(f"{report_start.isoformat()} to {report_end.isoformat()}" if report_start is not None else "All Time"),
+            ),
+            height=78, scrolling=False,
+        )
 
         with st.expander("⬇️ Download a spreadsheet-compatible report"):
             st.write("Download a simple report that opens in Microsoft Excel or Google Sheets.")
